@@ -991,6 +991,7 @@ void MainWindow::schedulePrefetch() {
         req.pinned = settings_.pinnedNames;
         req.passwords = settings_.passwords;
         req.archiveRoot = prefetchArchiveRoot();
+        req.reserveBytes = archiveReserveBytes(settings_.unzipReserveGB);
         book = std::move(req);
     }
     // 高品質模式：照翻過去之後 fitToView 會算出的倍率，先縮好。
@@ -1009,24 +1010,13 @@ void MainWindow::schedulePrefetch() {
 
 std::wstring MainWindow::prefetchArchiveRoot() {
     if (tempDirStale_) return L""; // 暫存位置改了、還沒搬：這一本先不預開
-    if (!ensureArchiveLibrary() || !ensureTempDir()) return L"";
+    if (!ensureTempDir()) return L"";
     return tempDir_.path();
 }
 
-// 7z.dll 放在 exe 旁邊，第一次用到壓縮檔時才載入。
+// 自動更新解發佈包用的 7z.dll：放在 exe 旁邊，要更新時才載入。看壓縮檔不走這裡，那是壓縮檔 plugin 的事。
 bool MainWindow::ensureArchiveLibrary() {
-    archiveLoad_ = loadArchiveLibrary(exeDir() + L"7z.dll"); // 載過就直接回 Ok
-    return archiveLoad_.ok();
-}
-
-std::wstring MainWindow::archiveLibraryProblem() const {
-    if (archiveLoad_.status == LibraryLoad::LoadFailed) {
-        // 系統的說明裡有 %1（「%1 不是有效的 Win32 應用程式」）：填上檔名。
-        std::wstring why = systemErrorText(archiveLoad_.systemError);
-        if (size_t pos = why.find(L"%1"); pos != std::wstring::npos) why.replace(pos, 2, L"7z.dll");
-        return fmt1(L"7z.dll next to mpainter.exe could not be loaded: %s", why);
-    }
-    return tr(L"7z.dll was not found next to mpainter.exe, so archives cannot be opened.");
+    return loadArchiveLibrary(exeDir() + L"7z.dll").ok(); // 載過就直接回 Ok
 }
 
 // 這個執行個體的解壓暫存資料夾：照設定的位置建，建不了（exe 在唯讀的地方）退到 %TEMP%。
@@ -1047,6 +1037,12 @@ std::wstring MainWindow::archiveNameOf(const std::wstring& path) const {
 std::wstring MainWindow::displayName(const std::wstring& path) const {
     if (!insideArchive(path)) return fileNameOf(path);
     return fileNameOf(archivePath_) + L" › " + archiveNameOf(path);
+}
+
+std::wstring MainWindow::unzipRootInUse() const {
+    if (!tempDir_.valid()) return resolveUnzipRoot(settings_.unzipDir, exeDir());
+    size_t slash = tempDir_.path().find_last_of(L"\\/");
+    return slash == std::wstring::npos ? tempDir_.path() : tempDir_.path().substr(0, slash);
 }
 
 void MainWindow::closeArchive() {
@@ -1080,7 +1076,6 @@ bool MainWindow::openArchive(const std::wstring& path, std::wstring* failMsg, bo
         showLoadError(path, msg, true);
         return false;
     };
-    if (!ensureArchiveLibrary()) return fail(archiveLibraryProblem());
     if (tempDirStale_ && archivePath_.empty()) { tempDir_.release(); tempDirStale_ = false; }
     if (!ensureTempDir()) return fail(tr(L"Cannot create the temp folder for unpacking archives."));
     // 換本預備：背景預開過這一本就等它解完直接用（含密碼列表試出來的密碼），不再解一次。
@@ -1093,6 +1088,7 @@ bool MainWindow::openArchive(const std::wstring& path, std::wstring* failMsg, bo
     if (pre && !adopted && !pre->dest.empty()) removeDirectoryRecursive(pre->dest);
     std::wstring dest = adopted ? pre->dest : tempDir_.path() + L"\\" + std::to_wstring(++archiveSeq_);
     ExtractOptions opt;
+    opt.reserveBytes = archiveReserveBytes(settings_.unzipReserveGB);
     ArchiveResult r;
     bool fromList = false; // 用的是密碼列表裡的密碼：它解不開時不算使用者打錯
     if (adopted) {
@@ -1124,7 +1120,7 @@ bool MainWindow::openArchive(const std::wstring& path, std::wstring* failMsg, bo
         case ArchiveStatus::Cancelled: return fail(L"");
         case ArchiveStatus::NoImages: return fail(tr(L"This archive has no supported images"));
         case ArchiveStatus::TooLarge: return fail(fmt1(L"The images in this archive are too large to unpack (limit %s).", fileSizeText(kArchiveMaxTotalBytes)));
-        case ArchiveStatus::NoSpace: return fail(tr(L"Not enough free disk space in the temp folder to unpack this archive."));
+        case ArchiveStatus::NoSpace: return fail(archiveNoSpaceText(unzipRootInUse(), r.freeBytes, opt.reserveBytes, r.totalBytes));
         case ArchiveStatus::NotArchive:
             return fail(fmt1(L"Cannot open: %s", r.error.empty() ? tr(L"not a supported archive") : archiveErrorText(r.error)));
         default: return fail(fmt1(L"Cannot unpack: %s", archiveErrorText(r.error)));
@@ -1136,12 +1132,15 @@ bool MainWindow::openArchive(const std::wstring& path, std::wstring* failMsg, bo
         saveSettingsQuiet();
     }
     if (r.status == ArchiveStatus::Incomplete) {
-        // 不默默開：先說少了幾張，再開剩下的。
-        wchar_t msg[512];
-        swprintf(msg, 512, tr(L"Unpacking was incomplete: only %d of %d images were written. The missing ones are skipped."),
-                 r.written, r.expected);
-        showMessage(hwnd_, msg, TD_WARNING_ICON);
+        // 不默默開：先說少了幾張（solid 的壓縮檔多說一句為什麼後面的都沒有），再開剩下的。
+        showMessage(hwnd_, archiveIncompleteText(r.written, r.expected, r.solid, isDiskFull(r.error)), TD_WARNING_ICON);
         if (r.files.empty()) { removeDirectoryRecursive(dest); return fail(tr(L"This archive has no supported images")); }
+    }
+    // 解之前檢查過空間，但別的程式（或另一個 mpainter 視窗）同時在寫的話，解完可能已經低於保留值：說一聲，照開。
+    // 磁碟滿到有頁寫不進去的，上面那一則已經說了。
+    if (!(r.status == ArchiveStatus::Incomplete && isDiskFull(r.error))) {
+        if (const auto freeNow = diskFreeBytes(dest); freeNow && *freeNow < opt.reserveBytes)
+            showMessage(hwnd_, lowDiskSpaceText(*freeNow, opt.reserveBytes), TD_WARNING_ICON);
     }
     movePinnedFirst(r.files, r.names, settings_.pinnedNames);
     closeArchive();
@@ -1316,14 +1315,18 @@ void MainWindow::openDialog() {
     // 篩選字串以 \0 分段，不能整串進翻譯表，分段組。
     std::wstring filter = trs(L"Image files");
     filter += L'\0';
+    // 壓縮檔的副檔名來自生效中的壓縮檔 plugin；一個都沒有時不列「壓縮檔」那一項。
     std::wstring archivePatterns;
     for (const auto& e : archiveExtensions()) archivePatterns += (archivePatterns.empty() ? L"*" : L";*") + e;
-    filter += allImagePatterns() + L";" + archivePatterns;
+    filter += allImagePatterns();
+    if (!archivePatterns.empty()) filter += L";" + archivePatterns;
     filter += L'\0';
-    filter += trs(L"Archives (zip, 7z, rar, cbz, cb7, cbr)");
-    filter += L'\0';
-    filter += archivePatterns;
-    filter += L'\0';
+    if (!archivePatterns.empty()) {
+        filter += trs(L"Archives");
+        filter += L'\0';
+        filter += archivePatterns;
+        filter += L'\0';
+    }
     filter += trs(L"All files");
     filter += L'\0';
     filter += L"*.*";
@@ -2324,12 +2327,7 @@ void MainWindow::showSettings(int startPage) {
     info.onSetDefault = [this] { askDefaultProgram(true); };
     for (const auto& t : store_.languages()) info.languages.emplace_back(t.code, t.name);
     info.exeDir = exeDir();
-    if (tempDir_.valid()) {
-        size_t slash = tempDir_.path().find_last_of(L"\\/");
-        info.unzipRootInUse = slash == std::wstring::npos ? tempDir_.path() : tempDir_.path().substr(0, slash);
-    } else {
-        info.unzipRootInUse = resolveUnzipRoot(settings_.unzipDir, exeDir());
-    }
+    info.unzipRootInUse = unzipRootInUse();
     info.thumbCachePath = thumbCache_.isOpen() ? thumbCache_.path() : joinPath(resolveUnzipRoot(settings_.unzipDir, exeDir()), kThumbCacheFileName);
     info.onClearThumbs = [this] {
         ensureThumbCache();

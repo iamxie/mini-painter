@@ -502,7 +502,7 @@ TEST_CASE("Settings 的大小：加欄位時的提醒") {
     // 這個數字變了表示 Settings 加（或拿掉）了欄位。檢視開關加在 MP_VIEW_FLAGS、數字欄位加在 kIntSettings 的話
     // ini 讀寫與 mergeSettings 會自動涵蓋；其他欄位要自己補 parseSettings、serializeSettings、mergeSettings，
     // 再更新這裡的數字。
-    CHECK(sizeof(Settings) == 344);
+    CHECK(sizeof(Settings) == 352);
 }
 
 TEST_CASE("viewModeKey / viewModeFromKey / viewModeName：每個模式往返，不認得的回 FitWindow") {
@@ -517,6 +517,22 @@ TEST_CASE("viewModeKey / viewModeFromKey / viewModeName：每個模式往返，�
     CHECK(viewModeFromKey(L"bogus") == ViewMode::FitWindow);
     CHECK(viewModeFromKey(L"") == ViewMode::FitWindow);
     CHECK(viewModeFromKey(L"TwoPage") == ViewMode::FitWindow); // ini 的名字分大小寫
+}
+
+TEST_CASE("Settings：unzipReserveGB 預設 1、0 可以存、能往返、超出範圍夾回、壞值維持預設；別的視窗改的合併進來") {
+    Settings d;
+    CHECK(d.unzipReserveGB == 1);
+    CHECK(serializeSettings(d).find(L"unzipReserveGB=1") != std::wstring::npos);
+    CHECK(parseSettings(L"unzipReserveGB=0\n").unzipReserveGB == 0);
+    CHECK(parseSettings(L"unzipReserveGB=20\n").unzipReserveGB == 20);
+    CHECK(parseSettings(L"unzipReserveGB=99999999\n").unzipReserveGB == 65536);
+    CHECK(parseSettings(L"unzipReserveGB=abc\n").unzipReserveGB == 1);
+    CHECK(parseSettings(L"").unzipReserveGB == 1); // 舊版的 ini 沒有這一行
+    Settings base, mine, disk;
+    disk.unzipReserveGB = 5;
+    CHECK(mergeSettings(base, mine, disk).unzipReserveGB == 5);
+    mine.unzipReserveGB = 3; // 這個視窗也改了：用自己的
+    CHECK(mergeSettings(base, mine, disk).unzipReserveGB == 3);
 }
 
 TEST_CASE("kIntSettings：範圍、ini 往返、intSettingFromText") {

@@ -100,7 +100,8 @@ bool containsExt(const std::vector<std::wstring>& exts, const std::wstring& ext)
 // 右鍵選單要登錄的副檔名：圖片（含生效中的 plugin 的）加壓縮檔。壓縮檔只加右鍵，不登錄預設程式（除了 comicExtensions，見 registerProgId）。
 std::vector<std::wstring> contextMenuExtensions() {
     std::vector<std::wstring> exts = supportedExtensions();
-    exts.insert(exts.end(), archiveExtensions().begin(), archiveExtensions().end());
+    const std::vector<std::wstring> archives = archiveExtensions();
+    exts.insert(exts.end(), archives.begin(), archives.end());
     return exts;
 }
 
@@ -128,7 +129,8 @@ std::vector<std::wstring> staleContextMenuExtensions(const ShellRegOptions& o) {
 // 預設程式要關聯的副檔名：圖片（含生效中的 plugin 的）加漫畫壓縮檔。
 std::vector<std::wstring> progIdExtensions() {
     std::vector<std::wstring> exts = supportedExtensions();
-    exts.insert(exts.end(), comicExtensions().begin(), comicExtensions().end());
+    const std::vector<std::wstring> comics = comicExtensions();
+    exts.insert(exts.end(), comics.begin(), comics.end());
     return exts;
 }
 

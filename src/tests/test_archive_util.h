@@ -3,7 +3,10 @@
 #include <string>
 #include <vector>
 
+#include <optional>
+
 #include <bit7z/bit7zlibrary.hpp>
+#include <bit7z/bitcompressionmethod.hpp>
 #include <bit7z/bitformat.hpp>
 
 namespace mp::test {
@@ -17,6 +20,8 @@ struct MakeArchiveOptions {
     std::string password;
     bool cryptHeaders = false;
     bool solid = false;
+    int solidBlockFiles = 0;                            // solid 的 7z 每幾個檔一個區塊（7-Zip 的 s=<n>f）；0 = 全部一塊
+    std::optional<bit7z::BitCompressionMethod> method; // 沒給就用 bit7z 的預設
 };
 
 bit7z::Bit7zLibrary& sevenZip();

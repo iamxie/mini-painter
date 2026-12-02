@@ -1,0 +1,8 @@
+api=3
+name=7-Zip archives
+version=1.0.0
+archive=ZIP archive|.zip;.cbz
+archive=7z archive|.7z;.cb7
+archive=RAR archive|.rar;.cbr
+archive=TAR archive|.tar;.cbt
+archive=Compressed TAR archive|.tgz;.tbz;.tbz2;.txz;.gz;.bz2;.xz

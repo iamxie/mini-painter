@@ -6,14 +6,17 @@
 
 namespace mp {
 
-// 壓縮檔（zip / 7z / rar，含 cbz / cb7 / cbr）：透過 7-Zip 的 7z.dll（bit7z 包裝）整包解到暫存資料夾，
-// 之後把暫存資料夾當一般資料夾用。7z.dll 放在 exe 旁，執行時才載入；沒有就不支援壓縮檔。
+// 壓縮檔：格式都來自壓縮檔 plugin（core/Plugins.h；隨附的 sevenzip 包裝 7-Zip 的 7z.dll）。
+// 這裡是主程式那一半：問 plugin 裡面有什麼、挑出圖片、決定順序與磁碟上的檔名、把關大小與空間，
+// 請 plugin 把挑中的項目寫到暫存資料夾，之後把暫存資料夾當一般資料夾用。
+// 沒有生效中的壓縮檔 plugin 時，沒有任何檔算壓縮檔，要用到 plugin 的函式回 NoPlugin。
 //
-// 執行緒：7z.dll 載入後整個行程共用、不卸載。下面的函式可以在任何執行緒呼叫，也可以同時呼叫
-// （每次呼叫各開自己的 reader；共用的只有 DLL 的 handle 與建立物件的函式指標，bit7z 4.1 原始碼確認過）。
-// 還沒載入時，其他函式回 NoLibrary：要用壓縮檔的那一方（UI）負責先呼叫 loadArchiveLibrary。
+// 執行緒：下面的函式可以在任何執行緒呼叫，也可以同時呼叫（每次呼叫各自向 plugin 開一個壓縮檔）。
+//
+// 另一個用途和 plugin 無關：自動更新解發佈包（extractAll）由主程式直接用 exe 旁的 7z.dll（bit7z 包裝），
+// 不看 plugin 的啟用狀態。7z.dll 執行時才載入、載入後不卸載；用之前要先呼叫 loadArchiveLibrary。
 
-// 載入 7z.dll 的結果。
+// 載入 7z.dll 的結果（自動更新用）。
 struct LibraryLoad {
     enum Status {
         Ok,
@@ -29,7 +32,7 @@ struct LibraryLoad {
 LibraryLoad loadArchiveLibrary(const std::wstring& dllPath);
 bool archiveLibraryLoaded();
 
-// 用檔頭判斷是不是 zip / 7z / rar（不看副檔名）。讀不到檔回 false。
+// 用檔頭判斷是不是壓縮檔（不看副檔名）：問生效中的壓縮檔 plugin 的 probe。讀不到檔、沒有 plugin 回 false。
 bool looksLikeArchive(const std::wstring& path);
 
 // 壓縮檔裡這個項目要不要略過：macOS 的 __MACOSX/、Thumbs.db、desktop.ini、點開頭的檔案或資料夾。
@@ -38,7 +41,7 @@ bool isArchiveEntrySkipped(const std::wstring& relPath);
 
 enum class ArchiveStatus {
     Ok,
-    NoLibrary,     // 7z.dll 沒載入
+    NoPlugin,      // 沒有生效中的壓縮檔 plugin
     NotArchive,    // 開不起來、不是支援的壓縮檔
     NeedPassword,  // 有加密，沒給密碼
     WrongPassword, // 給的密碼不對
@@ -58,11 +61,14 @@ enum class ArchiveFailure {
     CrcError,          // 檢查碼不符
     HeadersError,      // 檔頭損毀
     UnexpectedEnd,     // 檔案不完整（提早結束）
-    UnsupportedMethod, // 用了這版 7-Zip 不支援的壓縮方法
+    UnsupportedMethod, // 用了 plugin（或這版 7-Zip）不支援的壓縮方法
     CannotCreateFolder, // 建不出解壓的目標資料夾
-    NoLibrary,         // 7z.dll 沒載入
+    NoLibrary,         // 7z.dll 沒載入（extractAll）
+    NoPlugin,          // 沒有生效中的壓縮檔 plugin
+    PluginMissingFile, // plugin 自己需要的檔不見了或載不進來（sevenzip 要的 7z.dll）；detail 同 Other，是英文的細節
     System,            // Windows 回報的錯誤，systemError 是錯誤碼
-    Other,             // 7-Zip / bit7z 回報的其他錯誤，detail 是它的訊息（英文，沒有翻譯）
+    Other,             // plugin（或 bit7z）回報的其他錯誤，detail 是英文、沒有翻譯：plugin 的是
+                       // 「<id>, <函式> returned <代碼>: <它的說明>」，給回報問題用
 };
 struct ArchiveError {
     ArchiveFailure reason = ArchiveFailure::None;
@@ -72,15 +78,24 @@ struct ArchiveError {
 };
 // reason 的英文說明，也是翻譯 key（core 不翻譯，app/UiText 的 archiveErrorText 組成畫面上的句子）。None 回空字串。
 const wchar_t* archiveFailureMessage(ArchiveFailure reason);
+// 這個失敗是磁碟滿了（Windows 的 ERROR_DISK_FULL 或 ERROR_HANDLE_DISK_FULL）。
+bool isDiskFull(const ArchiveError& e);
 
 // 一個壓縮檔裡的圖片解開後總共最多多大（預設值；錯誤訊息裡的上限也用這個數字）。
 constexpr uint64_t kArchiveMaxTotalBytes = 8ull << 30;
+
+// 解完之後目標磁碟至少要剩的空間，最小就是這麼多（設定填 0 也留這些）。
+constexpr uint64_t kArchiveMinReserveBytes = 64ull << 20;
+// 設定裡的保留空間（GB = GiB，Settings::unzipReserveGB）→ bytes。負數當 0；不低於 kArchiveMinReserveBytes。
+uint64_t archiveReserveBytes(int reserveGB);
 
 struct ExtractOptions {
     std::wstring password;
     // 解壓進度（done / total 都是 bytes）。回 false 取消。可以為空。
     std::function<bool(uint64_t done, uint64_t total)> progress;
     uint64_t maxTotalBytes = kArchiveMaxTotalBytes; // 擋 zip bomb
+    // 解完之後目標磁碟至少要剩這麼多，會低於它就不解（NoSpace）。比 kArchiveMinReserveBytes 小的當成它。
+    uint64_t reserveBytes = kArchiveMinReserveBytes;
 };
 
 struct ArchiveResult {
@@ -94,6 +109,7 @@ struct ArchiveResult {
     int expected = 0;                // 挑出來要解的項目數
     int written = 0;                 // 真的落地的數
     uint64_t totalBytes = 0;         // 圖片項目解壓後的總大小
+    uint64_t freeBytes = 0;          // status 是 NoSpace 時：檢查當時目標磁碟剩的空間
     bool solid = false;
     // 解成功（含 Incomplete：壞的略過、其他的可以看）。
     bool usable() const { return status == ArchiveStatus::Ok || status == ArchiveStatus::Incomplete; }
@@ -131,8 +147,8 @@ PasswordExtract extractWithPasswords(const std::wstring& archivePath, const std:
 // 失敗時回傳的 error 不是空的。
 ArchiveError extractAll(const std::wstring& archivePath, const std::wstring& destDir);
 
-// 只驗密碼，不解到磁碟：開檔後把一個加密項目解到記憶體（solid 用第一個，否則用最小的）。
-// 回 Ok（密碼對，或這個檔根本沒加密）、WrongPassword、NeedPassword（沒給密碼但有加密）、NotArchive、NoLibrary、Failed。
+// 只驗密碼，不解到磁碟：開檔後請 plugin 試解一個加密項目（solid 用第一個，否則用最小的）。
+// 回 Ok（密碼對，或這個檔根本沒加密）、WrongPassword、NeedPassword（沒給密碼但有加密）、NotArchive、NoPlugin、Failed。
 ArchiveStatus testPassword(const std::wstring& archivePath, const std::wstring& password);
 
 // 看檔頭判斷圖片格式，回傳副檔名（含點、小寫：.png .jpg .webp .bmp .tif）。不是支援的圖片或讀不到檔回空字串。

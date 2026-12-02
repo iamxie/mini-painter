@@ -165,7 +165,7 @@ TEST_CASE("DNG plugin：TIFF 檔頭先問 plugin，經過 loadImage / readImageS
     activateDng();
     const auto& p = activePlugins()->plugins()[0];
     CHECK(p.manifest.name == L"DNG");
-    CHECK(p.manifest.api == 2);
+    CHECK(p.manifest.api == 3);
     const std::string bytes = fixture(L"dng-iphone-proxy.dng");
     for (const wchar_t* name : {L"photo.dng", L"renamed-dng.tif"}) {
         const std::wstring path = tempPath(name);

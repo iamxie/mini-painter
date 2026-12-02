@@ -30,7 +30,43 @@ std::wstring fmt2(const wchar_t* key, const std::wstring& a, const std::wstring&
 std::wstring archiveErrorText(const ArchiveError& e) {
     if (e.reason == ArchiveFailure::System && e.systemError) return systemErrorText(e.systemError);
     if (e.reason == ArchiveFailure::Other && !e.detail.empty()) return e.detail;
+    // plugin 缺了它要的檔：先一句有翻譯的，英文的細節（哪個 plugin、哪個檔）放括號裡。
+    if (e.reason == ArchiveFailure::PluginMissingFile && !e.detail.empty())
+        return fmt2(L"%s (%s)", tr(archiveFailureMessage(e.reason)), e.detail);
     return tr(archiveFailureMessage(e.reason));
+}
+
+std::wstring archiveIncompleteText(int written, int expected, bool solid, bool diskFull) {
+    wchar_t msg[512];
+    swprintf(msg, 512, tr(L"Unpacking was incomplete: only %d of %d images were written. The missing ones are skipped."), written, expected);
+    std::wstring text = msg;
+    if (diskFull)
+        text += L"\n\n" + trs(L"The drive of the temp folder ran out of space while unpacking. Free up some space and open the archive again.");
+    else if (solid)
+        text += L"\n\n" + trs(L"This archive packs its files together (a solid archive), so one damaged spot can also ruin the files after it.");
+    return text;
+}
+
+std::wstring archiveNoSpaceText(const std::wstring& tempRoot, unsigned long long freeBytes, unsigned long long reserveBytes,
+                                unsigned long long needBytes) {
+    std::wstring text = tr(L"Not enough free disk space to unpack this archive.");
+    if (needBytes > 0) text += L"\n" + fmt1(L"Its images take %s.", fileSizeText(needBytes));
+    text += L"\n" + fmt2(L"The drive of the temp folder has %s free, and %s of that is kept free (Edit > Settings > Archives).",
+                        fileSizeText(freeBytes), fileSizeText(reserveBytes));
+    text += L"\n" + fmt1(L"Free up some space on that drive first. Temp folder: %s", tempRoot);
+    return text;
+}
+
+std::wstring lowDiskSpaceText(unsigned long long freeBytes, unsigned long long reserveBytes) {
+    return fmt2(L"Disk space is running low: the drive of the temp folder has %s free, less than the %s that should stay free.",
+                fileSizeText(freeBytes), fileSizeText(reserveBytes));
+}
+
+std::wstring unzipStateText(const std::wstring& root, unsigned long long unpackedBytes, bool hasFree, unsigned long long freeBytes) {
+    const std::wstring size = fileSizeText(unpackedBytes);
+    return fmt2(L"In use: %s (%s)", root,
+                hasFree ? fmt2(L"unpacked files: %s, free on the drive: %s", size, fileSizeText(freeBytes))
+                        : fmt1(L"unpacked files: %s", size));
 }
 
 namespace {
@@ -242,8 +278,8 @@ std::wstring pluginProblemText(const PluginEntry& e, const PluginLoadResult* loa
     case PluginLoadError::LoadFailed:
         return fmt2(L"%s (%s)", fmt1(L"The plugin could not be loaded: %s", systemErrorText(loaded->systemError)),
                     L"LoadLibrary error " + std::to_wstring(loaded->systemError));
-    case PluginLoadError::NoEntry: return fmt2(L"%s (%s)", trs(L"This is not an mpainter plugin."), L"no mpPluginGetFuncs export");
-    case PluginLoadError::Incompatible: return fmt2(L"%s (%s)", trs(otherVersion), L"mpPluginGetFuncs returned no usable table");
+    case PluginLoadError::NoEntry: return fmt2(L"%s (%s)", trs(L"This is not an mpainter plugin."), L"missing export: mpPluginGetFuncs for image formats, mpArchiveGetFuncs for archive formats");
+    case PluginLoadError::Incompatible: return fmt2(L"%s (%s)", trs(otherVersion), L"the entry function returned no usable table");
     default: return L"";
     }
 }

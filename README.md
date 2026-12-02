@@ -9,7 +9,7 @@ Single portable `mpainter.exe`, no runtime to install.
 
 ## Features / 功能
 
-- BMP, TIFF, JPEG, PNG, WebP; through the bundled plugins also JPEG XL and DNG (camera raw), view and export only. HEIC / HEIF through Windows once the Microsoft Store extensions are installed, view and export only. Arrow keys page through a folder; zip / 7z / rar (cbz / cb7 / cbr) archives open as if they were folders, encrypted ones included.
+- BMP, TIFF, JPEG, PNG, WebP; through the bundled plugins also JPEG XL and DNG (camera raw), view and export only. HEIC / HEIF through Windows once the Microsoft Store extensions are installed, view and export only. Arrow keys page through a folder; zip / 7z / rar (cbz / cb7 / cbr) and tar (tar / cbt / tar.gz / tar.bz2 / tar.xz) archives open as if they were folders, encrypted ones included.
 - Browse Folder: a folder tree, thumbnails of the subfolders, archives and images in a folder, and a preview with size, bit depth, file size and date. Thumbnails come from the Windows thumbnail cache when it has them; the rest are made quickly and kept in a small SQLite cache.
 - Annotations as vector objects until you save: sketch, lines and arrows, shapes, speech bubbles, magnifier, mosaic, text. Multi-level undo.
 - Adjust color (levels, exposure, white balance, …), adjust size (Lanczos3) and crop. Saving keeps EXIF / XMP / ICC.
@@ -17,9 +17,9 @@ Single portable `mpainter.exe`, no runtime to install.
 - Modes (named sets of viewing settings) switchable from the View menu; the title bar always shows the current one.
 - UI in English and Traditional Chinese built in; Japanese and other languages via `lang/*.txt`.
 - Checks GitHub for a new version at start (can be turned off) and updates itself in place: download, verify, replace, restart.
-- Image plugins add formats to open through a small C interface: see [src/plugins/README.md](src/plugins/README.md). An image opened through a plugin is read-only: view it, or export a copy in one of the formats above. A plugin that crashes mpainter is turned off at the next start.
+- Plugins add formats through a small C interface, image formats and archive formats alike: see [src/plugins/README.md](src/plugins/README.md). mpainter has no archive format of its own: zip, 7z, rar and tar come from the bundled archive plugin, which wraps `7z.dll`. An image opened through a plugin is read-only: view it, or export a copy in one of the formats above. A plugin that crashes mpainter is turned off at the next start.
 
-- 支援 BMP、TIFF、JPEG、PNG、WebP，隨附的 plugin 再加 JPEG XL 與 DNG（相機 raw 檔），這兩種只能看與輸出成；HEIC / HEIF 裝了 Microsoft Store 的擴充後交給 Windows 解，也只能看與輸出成；方向鍵翻同資料夾；zip / 7z / rar（cbz / cb7 / cbr）壓縮檔直接當資料夾翻，含加密檔。
+- 支援 BMP、TIFF、JPEG、PNG、WebP，隨附的 plugin 再加 JPEG XL 與 DNG（相機 raw 檔），這兩種只能看與輸出成；HEIC / HEIF 裝了 Microsoft Store 的擴充後交給 Windows 解，也只能看與輸出成；方向鍵翻同資料夾；zip / 7z / rar（cbz / cb7 / cbr）與 tar（tar / cbt / tar.gz / tar.bz2 / tar.xz）壓縮檔直接當資料夾翻，含加密檔。
 - 瀏覽資料夾：資料夾樹、這一層的子資料夾、壓縮檔與圖片的縮圖、預覽（尺寸、色深、檔案大小、日期）。縮圖先用 Windows 的縮圖快取，沒有的自己快速算，存在小小的 SQLite 快取裡。
 - 標註是向量物件，存檔才壓成像素：塗鴉、直線與箭頭、形狀、對話框、放大鏡、馬賽克、文字；多層復原。
 - 調整顏色（色階、曝光、白平衡…）、調整尺寸（Lanczos3）與裁切；存檔保留 EXIF / XMP / ICC。
@@ -27,7 +27,7 @@ Single portable `mpainter.exe`, no runtime to install.
 - 「模式」= 一組有名字的檢視設定，在「顯示 › 模式」一鍵切換，標題列永遠顯示目前的模式。
 - 介面內建英文與繁體中文，日文與其他語言放 `lang/*.txt`。
 - 啟動時查 GitHub 有沒有新版（可關閉），一鍵更新：下載、核對、換檔、自動重開。
-- 讀圖 plugin 可以多開別的格式，介面是一個小小的 C 標頭，說明見 [src/plugins/README.md](src/plugins/README.md)（英文）。plugin 開的圖是唯讀的：只能看，或「輸出成」上面的格式。plugin 讓程式當掉時，下次啟動會停用它。
+- plugin 可以多開別的格式，圖片格式與壓縮檔格式都行，介面是一個小小的 C 標頭，說明見 [src/plugins/README.md](src/plugins/README.md)（英文）。主程式自己沒有內建的壓縮檔格式：zip、7z、rar、tar 都來自隨附的壓縮檔 plugin（包裝 `7z.dll`）。plugin 開的圖是唯讀的：只能看，或「輸出成」上面的格式。plugin 讓程式當掉時，下次啟動會停用它。
 
 Usage details are in [readme.txt](readme.txt) (中文) and [readme_en.txt](readme_en.txt) (English); both ship next to the exe.
 
@@ -47,7 +47,7 @@ Each topic comes in two versions: English UI with English subtitles, and Traditi
 
 ## Download / 下載
 
-Grab the latest `mini-painter-<version>-win64.zip` from the [Releases](../../releases) page. It contains `mpainter.exe`, `7z.dll` (7-Zip's component, only needed for archives), `plugins/jxl/` and `plugins/dng/` (the JPEG XL and DNG plugins), the readmes, licenses and `lang/`.
+Grab the latest `mini-painter-<version>-win64.zip` from the [Releases](../../releases) page. It contains `mpainter.exe`, `7z.dll` (7-Zip's component, needed for archives and for updating itself), `plugins/jxl/`, `plugins/dng/` and `plugins/sevenzip/` (the JPEG XL, DNG and archive plugins), the readmes, licenses and `lang/`.
 
 ## Build / 建置
 
@@ -65,7 +65,7 @@ python scripts/lang_check.py
 
 - The build settings live in `CMakePresets.json` (preset `release`: Ninja, Release, triplet `x64-windows-static`, output in `build/`). CI and the maintainers' VM script use the same preset.
 - `MP_7Z_DLL` points at the official `7z.dll` from the 7-Zip release pinned in `scripts/7zip.lock`; it is copied next to the exe and the test binary after the build. Without it the program runs but cannot open archives, and `test_archive` fails.
-- Everything is statically linked (`/MT`); the only DLLs are the optional `7z.dll` and the plugins under `plugins/`, both loaded at run time. The JPEG XL plugin (`mp_plugin_jxl`, built to `build/plugins/jxl/jxl.dll`) links libjxl from vcpkg statically. The DNG plugin (`mp_plugin_dng`, built to `build/plugins/dng/dng.dll`) links the Adobe DNG SDK, whose source is in `src/third_party/dng_sdk` (changes for mpainter listed in its `MODIFICATIONS.txt`), plus zlib and libjxl from vcpkg.
+- Everything is statically linked (`/MT`); the only DLLs are the optional `7z.dll` and the plugins under `plugins/`, both loaded at run time. The JPEG XL plugin (`mp_plugin_jxl`, built to `build/plugins/jxl/jxl.dll`) links libjxl from vcpkg statically. The DNG plugin (`mp_plugin_dng`, built to `build/plugins/dng/dng.dll`) links the Adobe DNG SDK, whose source is in `src/third_party/dng_sdk` (changes for mpainter listed in its `MODIFICATIONS.txt`), plus zlib and libjxl from vcpkg. The archive plugin (`mp_plugin_sevenzip`, built to `build/plugins/sevenzip/sevenzip.dll`) links bit7z statically and loads the `7z.dll` next to the exe.
 - `scripts/` holds the maintainers' helpers: `vm-sync.sh` / `vm-build.cmd` build on a Windows VM over SSH, `package.sh` assembles the release folder, `make_rar_fixtures.cmd` regenerates the rar test files, `lang_check.py` checks that every UI string has a translation entry.
 
 CI (`.github/workflows/build.yml`) does the same on `windows-latest` for every push and pull request. Pushing a tag `vX.Y.Z` that matches `project(VERSION …)` in `CMakeLists.txt` (and `version-string` in `vcpkg.json`; the CMake configure step fails when the two differ) builds, tests and publishes a GitHub Release with the zip and the matching 7-Zip source archive.

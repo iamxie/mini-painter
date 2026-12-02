@@ -2,20 +2,21 @@ mpainter - a lightweight image viewer and annotator
 ===================================================
 
 Portable. The program is the single file mpainter.exe; run it from anywhere.
-No Visual C++ Redistributable needed. The 7z.dll next to it is only used for viewing
-archives, and plugins\jxl and plugins\dng only for opening JPEG XL and DNG; delete them if you
-do not need that.
+No Visual C++ Redistributable needed. The 7z.dll next to it is used for viewing archives and
+for automatic updates, and plugins\jxl, plugins\dng and plugins\sevenzip for opening JPEG XL,
+DNG and archives; delete them if you do not need that.
 
 Usage
 -----
 - Drop an image onto the window, use File > Open, or pass a path on the command line:
   mpainter.exe <image or folder>
 - Supports BMP, TIFF, JPEG, PNG, WebP; the bundled plugins add JPEG XL (.jxl) and DNG (.dng,
-  camera raw), which you can view and export but not edit. See "Image plugins" below.
+  camera raw), which you can view and export but not edit. See "Plugins" below.
 - HEIC / HEIF (.heic, .heif, .hif, e.g. iPhone photos) are decoded by Windows once you install
   extensions from Microsoft Store; view and export only. See "HEIC / HEIF" below.
-- Also opens zip / 7z / rar archives (including .cbz / .cb7 / .cbr) and pages through the
-  images inside as if they were a folder; see "Archives" below.
+- Also opens zip / 7z / rar archives (including .cbz / .cb7 / .cbr) and tar archives (.tar /
+  .cbt / .tar.gz / .tar.bz2 / .tar.xz), and pages through the images inside as if they were a
+  folder; see "Archives" below.
 - Left / Right arrows go to the previous / next image in the same folder. At the end you get
   a "This is the last image" hint. Opening a folder starts Browse Folder; see the next section.
 - For reading comics, turn on View > "Continue to the next folder or archive at the end"
@@ -90,7 +91,7 @@ Modes (settings sets)
 - Edit > Settings has five tabs: General (language, hints, undo steps, prefetch, settings file), Modes (new / copy /
   rename / delete / use this mode, with the mode's contents on the right), Archives (unpack
   folder with its current usage, show-first names, passwords, Browse Folder's thumbnail cache), Windows Integration
-  (context menu, default app) and Plugins (which image plugins to use). The buttons are
+  (context menu, default app) and Plugins (which plugins to use). The buttons are
   Cancel / OK / Apply; Apply takes effect at once and keeps the window open. The language and
   plugins take effect after a restart; mpainter asks when you close the window.
 - Undo (Ctrl+Z) keeps up to 99 steps; change it to anything from 1 to 999 in Edit > Settings >
@@ -110,12 +111,17 @@ Modes (settings sets)
   while. Prefetched pages use at most the prefetch memory limit (512 MB by default; Edit >
   Settings > General, 0 turns it off).
 
-Archives (zip / 7z / rar)
--------------------------
+Archives (zip / 7z / rar / tar)
+-------------------------------
 - Open an archive the same way as an image: drop it on the window, File > Open, the command
-  line, or "Open with mpainter" in the Explorer context menu. .cbz / .cb7 / .cbr can also be
-  set to open with mpainter by default; .zip / .7z / .rar only get the context menu entry so
+  line, or "Open with mpainter" in the Explorer context menu. .cbz / .cb7 / .cbr / .cbt can
+  also be set to open with mpainter by default; the others only get the context menu entry so
   your archiver keeps its association.
+- The tar family: .tar, .cbt, and the compressed .tar.gz / .tgz, .tar.bz2 / .tbz2 / .tbz and
+  .tar.xz / .txz. A compressed tar has to be unpacked to the temp folder before its contents can
+  be listed, so opening one takes the size of the tar there for a moment; it is deleted as soon
+  as the images are out. A .gz / .bz2 / .xz that holds a single file (page.png.gz, say) opens
+  too: that file is all there is inside.
 - The whole archive is unpacked to a temp folder first; every supported image inside is then
   flattened into one list sorted by path (natural order, chapters in subfolders follow one
   another). __MACOSX, Thumbs.db and dot-files are skipped. Names in the "Show first" list
@@ -141,9 +147,17 @@ Archives (zip / 7z / rar)
   sit there unencrypted. They are deleted when mpainter exits; after a crash, the next start of
   any mpainter cleans them up. If mpainter.exe lives in a synced folder (OneDrive, Dropbox),
   the unpacked images get synced too; move the temp folder elsewhere in that case.
-- This feature relies on 7z.dll (a 7-Zip component) next to mpainter.exe. Without it archives
-  cannot be opened; everything else works. You may replace 7z.dll with another build that has
-  the same interface, e.g. from a newer 7-Zip.
+- Disk space: the same page has "Keep free on the drive" (1 GB by default). An archive that
+  would leave less free space than that on the temp folder's drive is not unpacked, and the
+  window says how much is free and how much is kept. If the space turns out lower than that
+  after unpacking (another program was writing too), you are told once and the archive opens.
+  If the drive fills up halfway, the pages that could be written open, and the message says
+  the drive is full.
+- This feature relies on the bundled archive plugin (plugins\sevenzip\sevenzip.dll) and on
+  7z.dll (a 7-Zip component) next to mpainter.exe. Without either one archives cannot be
+  opened; everything else works (automatic updates need only 7z.dll, see "Updates" below). You
+  may replace 7z.dll with another build that has the same interface, e.g. from a newer 7-Zip.
+  The plugin can be turned off in Edit > Settings > Plugins.
 
 Updates
 -------
@@ -178,11 +192,15 @@ HEIC / HEIF
   does not on our test PC, which has no graphics card).
 - If someone makes a HEIC plugin with its own decoder, enabling it makes .heic open through it.
 
-Image plugins
--------------
-- Plugins let mpainter open more image formats. An image opened through a plugin is read-only:
-  you can view it and use Export As (one of the five formats above), but not mark it up, adjust,
-  rotate or save it (trying says so).
+Plugins
+-------
+- Plugins let mpainter open more kinds of files. There are two kinds: image readers (one more
+  image format) and archive readers (one more archive format).
+- An image opened through an image reader is read-only: you can view it and use Export As (one
+  of the five formats above), but not mark it up, adjust, rotate or save it (trying says so).
+- The archive plugin (plugins\sevenzip\sevenzip.dll, using 7-Zip's 7z.dll) is bundled and on by
+  default: zip, 7z, rar and the tar family. mpainter has no archive format of its own; every one
+  comes from a plugin, so with this plugin off those files are not archives to mpainter.
 - The JPEG XL plugin (plugins\jxl\jxl.dll, using libjxl) is bundled and on by default.
   Animations show the first frame only.
 - The DNG plugin (plugins\dng\dng.dll, using the Adobe DNG SDK) is bundled and on by default.
@@ -199,7 +217,8 @@ Image plugins
   on, the next start turns both off and tells you; then pick one on the Plugins page.
 - The extensions of the enabled plugins are added to the context menu and the default-app list
   too, and removed on the next start after a plugin is turned off.
-- How to write a plugin: src/plugins/README.md in the source code; src/plugins/jxl is the example.
+- How to write a plugin: src/plugins/README.md in the source code; the examples are
+  src/plugins/jxl (image reader) and src/plugins/sevenzip (archive reader).
 
 Language
 --------

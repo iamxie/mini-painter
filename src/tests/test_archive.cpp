@@ -10,9 +10,11 @@
 
 
 #include "core/Archive.h"
+#include "core/FolderNav.h"
 #include "core/Image.h"
 #include "core/ImageIO.h"
 #include "core/PathUtil.h"
+#include "core/Plugins.h"
 #include "core/TempDir.h"
 #include "test_archive_util.h"
 #include "test_util.h"
@@ -123,22 +125,78 @@ TEST_CASE("extractImages：宣稱的大小超過暫存磁碟的剩餘空間就�
     removeDirectoryRecursive(root);
 }
 
-// 7z.dll 還沒載入時的行為。載入之後這個行程就一直是載入的，所以平常不跑；由下面那個測試另開一個行程跑它。
-TEST_CASE("nolib：還沒載入 7z.dll 時，要用它的函式都回 NoLibrary，不碰磁碟", "[.nolib]") {
+TEST_CASE("extractImages：解完之後剩的空間會低於保留值就回 NoSpace，帶當時的剩餘空間；保留值夠小就照解") {
+    ensureLib();
+    std::wstring root = testRoot(L"reserve");
+    const std::wstring zip = root + L"\\a.zip";
+    writeStoredZip(zip, {{"a.png", pngBytes(2, 2)}, {"b.png", pngBytes(2, 2)}});
+    ULARGE_INTEGER freeBytes{};
+    REQUIRE(GetDiskFreeSpaceExW(root.c_str(), &freeBytes, nullptr, nullptr));
+    REQUIRE(freeBytes.QuadPart > (1ull << 30)); // 測試機至少要有 1 GB；下面兩個保留值離現在的剩餘空間都很遠，別的程式寫檔不會翻盤
+    ExtractOptions opt;
+    opt.reserveBytes = freeBytes.QuadPart * 2; // 要保留的比現在剩的還多
+    ArchiveResult r = extractImages(zip, root + L"\\out", opt);
+    CHECK(r.status == ArchiveStatus::NoSpace);
+    CHECK(r.freeBytes > freeBytes.QuadPart / 2);
+    CHECK(r.freeBytes < freeBytes.QuadPart * 2);
+    CHECK(r.files.empty());
+    CHECK_FALSE(mp::test::exists(root + L"\\out")); // 自己建的空資料夾也收掉
+    opt.reserveBytes = freeBytes.QuadPart / 2;
+    r = extractImages(zip, root + L"\\out", opt);
+    CHECK(r.status == ArchiveStatus::Ok);
+    CHECK(r.files.size() == 2);
+    CHECK(r.freeBytes == 0);
+    // 0 當成最小值，不是「不檢查」：結果和預設的一樣。
+    opt.reserveBytes = 0;
+    CHECK(extractImages(zip, root + L"\\out0", opt).status == ArchiveStatus::Ok);
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("archiveReserveBytes：GB → bytes，0 與負數是最小值") {
+    CHECK(archiveReserveBytes(1) == (1ull << 30));
+    CHECK(archiveReserveBytes(65536) == (65536ull << 30));
+    CHECK(archiveReserveBytes(0) == kArchiveMinReserveBytes);
+    CHECK(archiveReserveBytes(-3) == kArchiveMinReserveBytes);
+    CHECK(ExtractOptions{}.reserveBytes == kArchiveMinReserveBytes);
+}
+
+TEST_CASE("isDiskFull：只認 Windows 的兩個磁碟滿錯誤碼") {
+    ArchiveError e;
+    CHECK_FALSE(isDiskFull(e));
+    e.reason = ArchiveFailure::System;
+    e.systemError = ERROR_DISK_FULL;
+    CHECK(isDiskFull(e));
+    e.systemError = ERROR_HANDLE_DISK_FULL;
+    CHECK(isDiskFull(e));
+    e.systemError = ERROR_ACCESS_DENIED;
+    CHECK_FALSE(isDiskFull(e));
+    e.reason = ArchiveFailure::CrcError;
+    e.systemError = ERROR_DISK_FULL;
+    CHECK_FALSE(isDiskFull(e));
+}
+
+// 7z.dll 還沒載入、也沒有壓縮檔 plugin 時的行為。7z.dll 載入之後這個行程就一直是載入的，所以平常不跑；
+// 由下面那個測試另開一個行程跑它。
+TEST_CASE("nolib：沒有壓縮檔 plugin 時回 NoPlugin；還沒載入 7z.dll 時 extractAll 回 NoLibrary；都不碰磁碟", "[.nolib]") {
     REQUIRE_FALSE(archiveLibraryLoaded());
+    setActivePlugins(nullptr);
     std::wstring root = testRoot(L"nolib");
     const std::wstring zip = root + L"\\a.zip";
     writeStoredZip(zip, {{"a.png", pngBytes(2, 2)}});
-    CHECK(extractImages(zip, root + L"\\out", {}).status == ArchiveStatus::NoLibrary);
+    CHECK_FALSE(isArchiveExtension(L".zip"));
+    CHECK_FALSE(looksLikeArchive(zip));
+    ArchiveResult none = extractImages(zip, root + L"\\out", {});
+    CHECK(none.status == ArchiveStatus::NoPlugin);
+    CHECK(none.error.reason == ArchiveFailure::NoPlugin);
     CHECK_FALSE(mp::test::exists(root + L"\\out"));
-    CHECK(testPassword(zip, L"") == ArchiveStatus::NoLibrary);
+    CHECK(testPassword(zip, L"") == ArchiveStatus::NoPlugin);
     CHECK(extractAll(zip, root + L"\\all").reason == ArchiveFailure::NoLibrary);
     CHECK_FALSE(mp::test::exists(root + L"\\all"));
     CHECK_FALSE(archiveLibraryLoaded()); // 這些函式不會自己去載
     removeDirectoryRecursive(root);
 }
 
-TEST_CASE("7z.dll 沒載入：另開一個沒載過的行程，確認回的是 NoLibrary") {
+TEST_CASE("7z.dll 沒載入、沒有壓縮檔 plugin：另開一個沒載過的行程，確認回的是 NoLibrary 與 NoPlugin") {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" \"[nolib]\"";
@@ -377,11 +435,11 @@ TEST_CASE("extractImages：目標檔名被占住（同名的非空資料夾）�
     std::wstring root = testRoot(L"blocked");
     std::string png = pngBytes(2, 2);
     makeArchive(root + L"\\b.zip", bit7z::BitFormat::Zip, {{"1.png", png}, {"2.png", png}, {"3.png", png}});
-    // 空資料夾 bit7z 會刪掉再寫（Overwrite），所以放一個檔讓它刪不掉。
+    // 同名的資料夾占著，檔建不出來（裡面放一個檔，免得誰把空資料夾刪掉再寫）。
     REQUIRE(createDirectories(root + L"\\out\\00002.png"));
     writeBytes(root + L"\\out\\00002.png\\keep.txt", "x");
     ArchiveResult r = extractImages(root + L"\\b.zip", root + L"\\out", {});
-    // bit7z 在第 2 個項目丟例外停下來；第 3 個由補救流程解到記憶體再寫檔。
+    // 第 2 個項目的檔建不出來：plugin 當場回報那一項失敗，7z.dll 接著解第 3 個。
     REQUIRE(r.status == ArchiveStatus::Incomplete);
     CHECK(r.expected == 3);
     CHECK(r.written == 2);
@@ -550,7 +608,7 @@ TEST_CASE("解不開的原因是代碼，不是英文句子：CRC 錯、不是�
     CHECK(std::wstring(archiveFailureMessage(ArchiveFailure::None)).empty());
     for (ArchiveFailure f : {ArchiveFailure::InvalidArchive, ArchiveFailure::DataError, ArchiveFailure::CrcError, ArchiveFailure::HeadersError, ArchiveFailure::UnexpectedEnd,
                              ArchiveFailure::UnsupportedMethod, ArchiveFailure::CannotCreateFolder, ArchiveFailure::NoLibrary,
-                             ArchiveFailure::System, ArchiveFailure::Other}) {
+                             ArchiveFailure::NoPlugin, ArchiveFailure::PluginMissingFile, ArchiveFailure::System, ArchiveFailure::Other}) {
         CAPTURE(static_cast<int>(f));
         CHECK_FALSE(std::wstring(archiveFailureMessage(f)).empty());
     }
@@ -672,4 +730,445 @@ TEST_CASE("LibraryLoad：三種結果分得出來") {
     ok.status = LibraryLoad::Ok;
     CHECK(ok.ok());
     CHECK(static_cast<bool>(ok));
+}
+
+// ---- tar 家族（sevenzip plugin）----
+
+namespace {
+
+// 一個 tar（bit7z 產的）包進 gzip / bzip2 / xz，裡面那一層叫 innerName。
+void makeCompressedTar(const std::wstring& out, const bit7z::BitInOutFormat& fmt, const std::vector<Entry>& entries,
+                       const char* innerName = "book.tar") {
+    const std::wstring tar = out + L".inner.tar";
+    makeArchive(tar, bit7z::BitFormat::Tar, entries);
+    makeArchive(out, fmt, {{innerName, readBytes(tar)}});
+    DeleteFileW(tar.c_str());
+}
+
+// 三頁加一個不是圖片的檔，順序故意打亂。
+std::vector<Entry> tarBook(const std::string& png) {
+    return {{"ch2/1.png", png}, {"ch1/10.png", png}, {"ch1/2.png", png}, {"ch1/notes.txt", "x"}};
+}
+
+void checkTarBook(const ArchiveResult& r, const std::wstring& out) {
+    REQUIRE(r.status == ArchiveStatus::Ok);
+    CHECK(r.names == std::vector<std::wstring>{L"ch1/2.png", L"ch1/10.png", L"ch2/1.png"});
+    REQUIRE(r.files.size() == 3);
+    CHECK(r.files[0] == out + L"\\00001.png");
+    int w = 0, h = 0;
+    CHECK(readImageSize(r.files[2], w, h));
+    CHECK(w == 4);
+    CHECK(h == 3);
+    CHECK(mp::test::listImagesRecursive(out).size() == 3);
+    CHECK_FALSE(mp::test::exists(out + L"\\_scratch")); // plugin 的暫存資料夾解完就刪
+}
+
+} // namespace
+
+TEST_CASE("tar 家族：.tar 與 .cbt（沒壓縮的 tar）") {
+    ensureLib();
+    std::wstring root = testRoot(L"tar");
+    makeArchive(root + L"\\book.tar", bit7z::BitFormat::Tar, tarBook(pngBytes(4, 3)));
+    REQUIRE(CopyFileW((root + L"\\book.tar").c_str(), (root + L"\\book.cbt").c_str(), FALSE));
+    checkTarBook(extractImages(root + L"\\book.tar", root + L"\\o1", {}), root + L"\\o1");
+    checkTarBook(extractImages(root + L"\\book.cbt", root + L"\\o2", {}), root + L"\\o2");
+    CHECK(testPassword(root + L"\\book.tar", L"") == ArchiveStatus::Ok);
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("tar 家族：.tar.gz / .tgz / .tar.bz2 / .tbz2 / .tbz / .tar.xz / .txz 兩層一次解開") {
+    ensureLib();
+    std::wstring root = testRoot(L"targz");
+    const std::vector<Entry> book = tarBook(pngBytes(4, 3));
+    struct Case {
+        const wchar_t* name;
+        const bit7z::BitInOutFormat& format;
+    };
+    const Case cases[] = {{L"a.tar.gz", bit7z::BitFormat::GZip},  {L"b.tgz", bit7z::BitFormat::GZip},
+                          {L"c.tar.bz2", bit7z::BitFormat::BZip2}, {L"d.tbz2", bit7z::BitFormat::BZip2},
+                          {L"e.tbz", bit7z::BitFormat::BZip2},     {L"f.tar.xz", bit7z::BitFormat::Xz},
+                          {L"g.txz", bit7z::BitFormat::Xz}};
+    int n = 0;
+    for (const Case& c : cases) {
+        ++n;
+        CAPTURE(n); // 第幾個（從 1）
+        const std::wstring path = root + L"\\" + c.name, out = root + L"\\o" + std::to_wstring(n);
+        makeCompressedTar(path, c.format, book);
+        checkTarBook(extractImages(path, out, {}), out);
+        CHECK(testPassword(path, L"") == ArchiveStatus::Ok); // 沒有加密；只驗密碼時不解外層
+    }
+    // 副檔名只有 .gz，但裡面那一層叫 .tar：照裡面的名字認。
+    makeCompressedTar(root + L"\\plain.gz", bit7z::BitFormat::GZip, book, "inside.tar");
+    checkTarBook(extractImages(root + L"\\plain.gz", root + L"\\o-plain", {}), root + L"\\o-plain");
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("tar 家族：只壓一個檔的 .gz 不是 tar：當成裡面只有一個檔的壓縮檔") {
+    ensureLib();
+    std::wstring root = testRoot(L"gzone");
+    makeArchive(root + L"\\page.png.gz", bit7z::BitFormat::GZip, {{"page.png", pngBytes(4, 3)}});
+    ArchiveResult r = extractImages(root + L"\\page.png.gz", root + L"\\o1", {});
+    REQUIRE(r.status == ArchiveStatus::Ok);
+    REQUIRE(r.files.size() == 1);
+    int w = 0, h = 0;
+    CHECK(readImageSize(r.files[0], w, h));
+    CHECK(w == 4);
+
+    makeArchive(root + L"\\notes.txt.gz", bit7z::BitFormat::GZip, {{"notes.txt", "hello"}});
+    CHECK(extractImages(root + L"\\notes.txt.gz", root + L"\\o2", {}).status == ArchiveStatus::NoImages);
+
+    // 名字說是 tar、裡面不是：一樣當成一個檔。
+    makeArchive(root + L"\\fake.tar.gz", bit7z::BitFormat::GZip, {{"fake.tar", std::string(2000, 'x')}});
+    CHECK(extractImages(root + L"\\fake.tar.gz", root + L"\\o3", {}).status == ArchiveStatus::NoImages);
+    CHECK_FALSE(mp::test::exists(root + L"\\o3"));
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("tar 家族：解外層時的大小上限與取消") {
+    ensureLib();
+    std::wstring root = testRoot(L"tarlimit");
+    // 4 MB 的零：壓成 gzip 只有幾 KB，解開的 tar 超過上限。
+    makeCompressedTar(root + L"\\zeros.tar.gz", bit7z::BitFormat::GZip, {{"1.png", std::string(4u << 20, '\0')}});
+    ExtractOptions limited;
+    limited.maxTotalBytes = 1u << 20;
+    ArchiveResult r = extractImages(root + L"\\zeros.tar.gz", root + L"\\o1", limited);
+    CHECK(r.status == ArchiveStatus::TooLarge);
+    CHECK_FALSE(mp::test::exists(root + L"\\o1")); // 暫存的 tar 刪掉了，目標資料夾也收掉
+
+    ExtractOptions cancel;
+    cancel.progress = [](uint64_t, uint64_t) { return false; };
+    r = extractImages(root + L"\\zeros.tar.gz", root + L"\\o2", cancel);
+    CHECK(r.status == ArchiveStatus::Cancelled);
+    CHECK_FALSE(mp::test::exists(root + L"\\o2\\_scratch"));
+
+    // 截斷的 .tar.gz：開不起來，不留暫存檔。
+    const std::string whole = readBytes(root + L"\\zeros.tar.gz");
+    writeBytes(root + L"\\cut.tar.gz", whole.substr(0, whole.size() / 2));
+    r = extractImages(root + L"\\cut.tar.gz", root + L"\\o3", {});
+    CHECK_FALSE(r.usable());
+    CHECK_FALSE(mp::test::exists(root + L"\\o3\\_scratch"));
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("sevenzip plugin 的 probe：zip / 7z / rar 看檔頭；tar 家族只看副檔名") {
+    ensureLib();
+    std::wstring root = testRoot(L"probe7z");
+    makeArchive(root + L"\\a.zip", bit7z::BitFormat::Zip, {{"1.png", pngBytes(2, 2)}});
+    makeArchive(root + L"\\a.tar", bit7z::BitFormat::Tar, {{"1.png", pngBytes(2, 2)}});
+    REQUIRE(CopyFileW((root + L"\\a.zip").c_str(), (root + L"\\zip.bin").c_str(), FALSE));
+    REQUIRE(CopyFileW((root + L"\\a.tar").c_str(), (root + L"\\tar.bin").c_str(), FALSE));
+    CHECK(looksLikeArchive(root + L"\\zip.bin"));
+    CHECK_FALSE(looksLikeArchive(root + L"\\tar.bin"));
+    CHECK(extractImages(root + L"\\zip.bin", root + L"\\o1", {}).status == ArchiveStatus::Ok);
+    CHECK(extractImages(root + L"\\tar.bin", root + L"\\o2", {}).status == ArchiveStatus::NotArchive);
+    // 副檔名和內容不符（.cbr 裡其實是 zip）：照內容開。
+    REQUIRE(CopyFileW((root + L"\\a.zip").c_str(), (root + L"\\really-zip.cbr").c_str(), FALSE));
+    CHECK(extractImages(root + L"\\really-zip.cbr", root + L"\\o3", {}).status == ArchiveStatus::Ok);
+    removeDirectoryRecursive(root);
+}
+
+// ---- solid 檔中途損毀 ----
+
+namespace {
+
+// 壓不動的內容（像 JPEG、PNG 這種已經壓過的圖）：固定種子的亂數。
+std::string noiseBytes(size_t size, uint32_t seed) {
+    std::string s(size, '\0');
+    uint32_t x = seed * 2654435761u + 12345u;
+    for (size_t i = 0; i < size; ++i) {
+        x = x * 1664525u + 1013904223u;
+        s[i] = static_cast<char>(x >> 24);
+    }
+    return s;
+}
+
+// 壓得動的內容：每一行不太一樣的文字。
+std::string proseBytes(size_t size, uint32_t seed) {
+    std::string s;
+    s.reserve(size + 64);
+    for (uint32_t line = 0; s.size() < size; ++line) {
+        char buf[80];
+        snprintf(buf, sizeof(buf), "page %u, line %u: the quick brown fox jumps over the lazy dog %u\n", seed, line, line * seed % 97);
+        s += buf;
+    }
+    s.resize(size);
+    return s;
+}
+
+// count 頁、每頁 pageSize 位元組，檔名 001.png…（內容不是真的圖：這裡只看解不解得出來）。
+std::vector<Entry> pagesOf(int count, size_t pageSize, bool compressible) {
+    std::vector<Entry> v;
+    for (int i = 1; i <= count; ++i) {
+        char name[16];
+        snprintf(name, sizeof(name), "%03d.png", i);
+        v.push_back({name, compressible ? proseBytes(pageSize, static_cast<uint32_t>(i)) : noiseBytes(pageSize, static_cast<uint32_t>(i))});
+    }
+    return v;
+}
+
+// 把檔案 at（0～1）那個位置起的 count 個位元組反相。
+void damageAt(const std::wstring& path, double at, size_t count) {
+    std::string bytes = readBytes(path);
+    const size_t start = static_cast<size_t>(static_cast<double>(bytes.size()) * at);
+    for (size_t i = start; i < start + count && i < bytes.size(); ++i) bytes[i] = static_cast<char>(~bytes[i]);
+    writeBytes(path, bytes);
+}
+
+// 落地的是哪幾頁：「1-29,31-60」這種寫法。
+std::string landedPages(const ArchiveResult& r) {
+    std::string out;
+    int from = 0, prev = 0;
+    auto flush = [&] {
+        if (!from) return;
+        if (!out.empty()) out += ",";
+        out += from == prev ? std::to_string(from) : std::to_string(from) + "-" + std::to_string(prev);
+    };
+    for (const auto& n : r.names) {
+        const int page = _wtoi(n.c_str());
+        if (!from || page != prev + 1) {
+            flush();
+            from = page;
+        }
+        prev = page;
+    }
+    flush();
+    return out;
+}
+
+// 落地的每一頁內容都對（頁碼從檔名來）。
+void checkLandedPages(const ArchiveResult& r, size_t pageSize, bool compressible) {
+    REQUIRE(r.files.size() == r.names.size());
+    for (size_t i = 0; i < r.files.size(); ++i) {
+        const uint32_t page = static_cast<uint32_t>(_wtoi(r.names[i].c_str()));
+        CAPTURE(page);
+        CHECK(readBytes(r.files[i]) == (compressible ? proseBytes(pageSize, page) : noiseBytes(pageSize, page)));
+    }
+}
+
+} // namespace
+
+// 壞掉的項目略過，7z.dll 接著往下解：解得出來的頁都要落地，和 7-Zip 自己解的結果一樣。
+// 損毀之後還救不救得回來，看內容與壓縮方法（7z t 在同樣的檔上對過）：
+//   - 壓不動的內容（JPEG、PNG）用 LZMA2：幾乎原樣放著，壞一處只壞那一兩頁，後面的都在。
+//   - 壓得動的內容、或 LZMA：解碼器的狀態壞了，損毀之後的都救不回來。
+TEST_CASE("solid 7z 中間損毀：解得出來的頁都落地（和 7-Zip 一樣），回 Incomplete") {
+    ensureLib();
+    std::wstring root = testRoot(L"solid_damaged");
+    int n = 0;
+    for (const bool compressible : {false, true}) {
+        for (const auto method : {bit7z::BitCompressionMethod::Lzma2, bit7z::BitCompressionMethod::Lzma}) {
+            ++n;
+            CAPTURE(n, compressible);
+            const std::wstring path = root + L"\\s" + std::to_wstring(n) + L".7z", out = root + L"\\o" + std::to_wstring(n);
+            MakeOptions mo;
+            mo.solid = true;
+            mo.method = method;
+            makeArchive(path, bit7z::BitFormat::SevenZip, pagesOf(40, 64 * 1024, compressible), mo);
+            damageAt(path, 0.5, 16);
+            ArchiveResult r = extractImages(path, out, {});
+            REQUIRE(r.status == ArchiveStatus::Incomplete);
+            CHECK(r.solid);
+            CHECK(r.expected == 40);
+            INFO("landed: " << landedPages(r));
+            REQUIRE(r.written >= 10); // 損毀在中間：前面的都在
+            CHECK(r.written < 40);
+            CHECK(r.names.front() == L"001.png");
+            CHECK((r.error.reason == ArchiveFailure::CrcError || r.error.reason == ArchiveFailure::DataError));
+            CHECK(mp::test::listImagesRecursive(out).size() == static_cast<size_t>(r.written)); // 沒留下寫到一半的
+            checkLandedPages(r, 64 * 1024, compressible);                                       // 落地的內容是對的
+            if (!compressible && method == bit7z::BitCompressionMethod::Lzma2) {
+                CHECK(r.written >= 38); // 16 個位元組最多跨兩頁
+                CHECK(r.names.back() == L"040.png");
+            } else {
+                CHECK(landedPages(r) == "1-" + std::to_string(r.written)); // 後面的一頁都沒有
+            }
+        }
+    }
+    removeDirectoryRecursive(root);
+}
+
+// solid 檔可以分成好幾個區塊（很大的 7z 會自己分；這裡用每 20 個檔一塊逼出來）。區塊之間互不相干：
+// 壞的那一塊損毀之後的救不回來（壓得動的內容、LZMA），後面完好的區塊整塊都要在。
+TEST_CASE("solid 7z 分成兩個區塊、第一塊中間損毀：第二塊整塊都在") {
+    ensureLib();
+    std::wstring root = testRoot(L"solid_blocks");
+    MakeOptions mo;
+    mo.solid = true;
+    mo.solidBlockFiles = 20;
+    mo.method = bit7z::BitCompressionMethod::Lzma;
+    makeArchive(root + L"\\b.7z", bit7z::BitFormat::SevenZip, pagesOf(40, 64 * 1024, true), mo);
+    damageAt(root + L"\\b.7z", 0.25, 16);
+    ArchiveResult r = extractImages(root + L"\\b.7z", root + L"\\out", {});
+    REQUIRE(r.status == ArchiveStatus::Incomplete);
+    CHECK(r.solid);
+    CHECK(r.expected == 40);
+    const std::string landed = landedPages(r);
+    INFO("landed: " << landed);
+    REQUIRE(r.written > 20);
+    CHECK(r.written < 40);
+    CHECK(r.names.front() == L"001.png");
+    CHECK(landed.size() > 6);
+    CHECK(landed.substr(landed.size() - 6) == ",21-40"); // 第一塊斷在中間，第二塊一頁不少
+    checkLandedPages(r, 64 * 1024, true);
+    removeDirectoryRecursive(root);
+}
+
+TEST_CASE("非 solid 的 7z 中間損毀：只少壞掉的那一頁") {
+    ensureLib();
+    std::wstring root = testRoot(L"nonsolid_damaged");
+    MakeOptions mo;
+    mo.method = bit7z::BitCompressionMethod::Lzma2;
+    makeArchive(root + L"\\n.7z", bit7z::BitFormat::SevenZip, pagesOf(40, 64 * 1024, false), mo);
+    damageAt(root + L"\\n.7z", 0.5, 16);
+    ArchiveResult r = extractImages(root + L"\\n.7z", root + L"\\o1", {});
+    REQUIRE(r.status == ArchiveStatus::Incomplete);
+    CHECK_FALSE(r.solid);
+    INFO("landed: " << landedPages(r));
+    CHECK(r.written >= 38); // 16 個位元組最多跨兩頁
+    CHECK(r.names.front() == L"001.png");
+    CHECK(r.names.back() == L"040.png");
+    removeDirectoryRecursive(root);
+}
+
+// 解到一半磁碟滿了。要一個小磁碟：scripts/make_small_drive.cmd 造的（MP_TEST_SMALL_DRIVE），沒有就跳過。
+// 解壓前的空間檢查會先擋，所以等第一頁開始寫了才把磁碟塞滿，等於「檢查之後別的程式把空間用掉了」。
+TEST_CASE("解到一半磁碟滿了：寫得進去的頁留著、內容是對的，回 Incomplete，原因是磁碟滿") {
+    char drive[64] = "";
+    size_t got = 0;
+    if (getenv_s(&got, drive, sizeof(drive), "MP_TEST_SMALL_DRIVE") != 0 || got == 0)
+        SKIP("MP_TEST_SMALL_DRIVE is not set (scripts/make_small_drive.cmd makes the drive)");
+    ensureLib();
+    std::wstring root = testRoot(L"diskfull");
+    const std::wstring smallDir = std::wstring(drive, drive + strlen(drive)) + L"mp_diskfull";
+    removeDirectoryRecursive(smallDir);
+    REQUIRE(createDirectories(smallDir));
+    makeArchive(root + L"\\p.zip", bit7z::BitFormat::Zip, pagesOf(40, 256 * 1024, false));
+    const std::wstring filler = smallDir + L"\\filler.bin";
+    const uint64_t kLeave = 3ull << 20; // 塞到只剩 3 MB：40 頁共 10 MB，寫不完
+    bool filled = false;
+    ExtractOptions opt;
+    opt.progress = [&](uint64_t, uint64_t) {
+        if (filled || !mp::test::exists(smallDir + L"\\out\\00001.png")) return true;
+        filled = true;
+        ULARGE_INTEGER freeBytes{};
+        if (!GetDiskFreeSpaceExW(smallDir.c_str(), &freeBytes, nullptr, nullptr) || freeBytes.QuadPart <= kLeave) return true;
+        HANDLE h = CreateFileW(filler.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return true;
+        LARGE_INTEGER size;
+        size.QuadPart = static_cast<LONGLONG>(freeBytes.QuadPart - kLeave);
+        SetFilePointerEx(h, size, nullptr, FILE_BEGIN);
+        SetEndOfFile(h); // NTFS 這時就把空間配出去了
+        CloseHandle(h);
+        return true;
+    };
+    ArchiveResult r = extractImages(root + L"\\p.zip", smallDir + L"\\out", opt);
+    REQUIRE(filled);
+    REQUIRE(r.status == ArchiveStatus::Incomplete);
+    INFO("landed: " << landedPages(r) << ", system error " << r.error.systemError);
+    CHECK(isDiskFull(r.error));
+    CHECK(r.expected == 40);
+    CHECK(r.written > 0);
+    CHECK(r.written < 40);
+    CHECK(static_cast<int>(r.files.size()) == r.written);
+    checkLandedPages(r, 256 * 1024, false);                                            // 落地的內容是對的
+    CHECK(mp::test::listImagesRecursive(smallDir + L"\\out").size() == r.files.size()); // 寫不完的頁沒有留半個檔
+    removeDirectoryRecursive(smallDir);
+    removeDirectoryRecursive(root);
+}
+
+// solid 的 rar：WinRAR 造的 fixtures/solid.rar（scripts/make_rar_fixtures.cmd，來源在 fixtures/in_solid/）。
+// 20 頁，每頁 2048 位元組，第 n 頁的內容是 noiseBytes(2048, n)。
+// 弄壞之後 7-Zip 與 WinRAR 都只有第 10、12 頁 CRC 錯，其他 18 頁解得出來；這裡要一樣。
+TEST_CASE("solid rar：完好的每頁都對；中間損毀時只少壞掉的那兩頁（和 7-Zip、WinRAR 一樣），回 Incomplete") {
+    ensureLib();
+    std::wstring root = testRoot(L"solid_rar");
+    ArchiveResult ok = extractImages(fixture(L"solid.rar"), root + L"\\ok", {});
+    REQUIRE(ok.status == ArchiveStatus::Ok);
+    CHECK(ok.solid);
+    REQUIRE(ok.files.size() == 20);
+    for (size_t i = 0; i < ok.files.size(); ++i) {
+        CAPTURE(i);
+        CHECK(readBytes(ok.files[i]) == noiseBytes(2048, static_cast<uint32_t>(i + 1)));
+    }
+
+    const std::wstring bad = root + L"\\bad.rar";
+    writeBytes(bad, readBytes(fixture(L"solid.rar")));
+    damageAt(bad, 0.5, 16);
+    ArchiveResult r = extractImages(bad, root + L"\\out", {});
+    INFO("landed: " << landedPages(r) << ", reason " << static_cast<int>(r.error.reason));
+    REQUIRE(r.status == ArchiveStatus::Incomplete);
+    CHECK(r.solid);
+    CHECK(r.expected == 20);
+    CHECK(landedPages(r) == "1-9,11,13-20");
+    CHECK(r.error.reason == ArchiveFailure::CrcError);
+    CHECK(mp::test::listImagesRecursive(root + L"\\out").size() == static_cast<size_t>(r.written)); // 沒留下寫到一半的
+    checkLandedPages(r, 2048, false);                                                               // 落地的內容是對的
+    removeDirectoryRecursive(root);
+}
+
+// 分卷的 rar（fixtures/multi.part1.rar～part3.rar，和 solid.rar 同一批來源，不是 solid）：從第一卷開。
+TEST_CASE("分卷的 rar：從第一卷開，每一頁都對；少了後面的卷，前面卷裡的頁照開") {
+    ensureLib();
+    std::wstring root = testRoot(L"multi_rar");
+    ArchiveResult ok = extractImages(fixture(L"multi.part1.rar"), root + L"\\ok", {});
+    REQUIRE(ok.status == ArchiveStatus::Ok);
+    CHECK_FALSE(ok.solid);
+    REQUIRE(ok.files.size() == 20);
+    checkLandedPages(ok, 2048, false);
+
+    // 只有第一卷（16 KB，放得下前 7 頁多一點）
+    writeBytes(root + L"\\lone\\multi.part1.rar", readBytes(fixture(L"multi.part1.rar")));
+    ArchiveResult r = extractImages(root + L"\\lone\\multi.part1.rar", root + L"\\out", {});
+    INFO("status " << static_cast<int>(r.status) << ", landed: " << landedPages(r) << ", reason " << static_cast<int>(r.error.reason));
+    REQUIRE(r.status == ArchiveStatus::Incomplete);
+    CHECK(landedPages(r) == "1-7");
+    CHECK(mp::test::listImagesRecursive(root + L"\\out").size() == static_cast<size_t>(r.written));
+    checkLandedPages(r, 2048, false);
+    removeDirectoryRecursive(root);
+}
+
+// 平常不跑：mp_tests "[.solid-explore]"。印出各種組合下，中間損毀的 7z 解出哪幾頁、花多久。
+// 弄壞的壓縮檔留在 %TEMP%\mp_solid_explore\c1.7z…，拿 7z t 對照解得出幾頁。
+TEST_CASE("探索：7z 中間損毀時解得出哪些頁、花多久", "[.solid-explore]") {
+    ensureLib();
+    std::wstring root = testRoot(L"solid_explore");
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring keep = std::wstring(tmp) + L"mp_solid_explore";
+    struct Case {
+        const char* label;
+        bool solid;
+        bit7z::BitCompressionMethod method;
+        bool compressible;
+    };
+    const Case cases[] = {
+        {"solid, LZMA2, incompressible", true, bit7z::BitCompressionMethod::Lzma2, false},
+        {"solid, LZMA2, compressible", true, bit7z::BitCompressionMethod::Lzma2, true},
+        {"solid, LZMA, incompressible", true, bit7z::BitCompressionMethod::Lzma, false},
+        {"solid, LZMA, compressible", true, bit7z::BitCompressionMethod::Lzma, true},
+        {"non-solid, LZMA2, incompressible", false, bit7z::BitCompressionMethod::Lzma2, false},
+        {"non-solid, LZMA2, compressible", false, bit7z::BitCompressionMethod::Lzma2, true},
+    };
+    int n = 0;
+    for (const Case& c : cases) {
+        ++n;
+        const std::wstring path = root + L"\\c" + std::to_wstring(n) + L".7z", out = root + L"\\o" + std::to_wstring(n);
+        MakeOptions mo;
+        mo.solid = c.solid;
+        mo.method = c.method;
+        makeArchive(path, bit7z::BitFormat::SevenZip, pagesOf(60, 200 * 1024, c.compressible), mo);
+        const size_t packed = readBytes(path).size();
+        const ULONGLONG t0 = GetTickCount64();
+        ArchiveResult whole = extractImages(path, out + L"a", {});
+        const ULONGLONG t1 = GetTickCount64();
+        damageAt(path, 0.5, 16);
+        writeBytes(keep + L"\\c" + std::to_wstring(n) + L".7z", readBytes(path)); // 留一份給 7z t 對照
+        const ULONGLONG t1b = GetTickCount64();
+        ArchiveResult r = extractImages(path, out + L"b", {});
+        const ULONGLONG t2 = GetTickCount64();
+        WARN(c.label << ": packed " << packed / 1024 << " KB, solid flag " << r.solid << " | intact: status " << static_cast<int>(whole.status)
+                     << ", " << (t1 - t0) << " ms | damaged: status " << static_cast<int>(r.status) << ", " << r.written << "/" << r.expected
+                     << " pages [" << landedPages(r) << "], reason " << static_cast<int>(r.error.reason) << ", " << (t2 - t1b) << " ms");
+    }
+    removeDirectoryRecursive(root);
 }

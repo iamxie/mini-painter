@@ -131,6 +131,7 @@ const IntField kIntFields[] = {
 // 「壓縮檔」頁的數字欄位。
 const IntField kArchiveIntFields[] = {
     {IDC_THUMBCACHE, &Settings::thumbCacheMB, 5},
+    {IDC_UNZIPRESERVE, &Settings::unzipReserveGB, 5},
 };
 static_assert(std::size(kIntFields) + std::size(kArchiveIntFields) == std::size(kIntSettings),
               "every numeric setting needs an edit box on the General or Archives page");
@@ -413,12 +414,13 @@ INT_PTR CALLBACK modesPageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 
 // ----- 壓縮檔 -----
 
-// 暫存位置的用量：解出來的壓縮檔（不含縮圖快取）與縮圖快取分開寫。
+// 暫存位置的用量：解出來的壓縮檔（不含縮圖快取）與縮圖快取分開寫；那個磁碟還剩多少也寫（資料夾還沒建時查它上面最近一層存在的）。
 void updateUnzipState(HWND dlg, const std::wstring& root, const std::wstring& thumbPath) {
     const unsigned long long thumbs = thumbCacheFileBytes(thumbPath);
     const unsigned long long all = directorySize(root);
     const bool thumbsInRoot = _wcsicmp(thumbPath.c_str(), joinPath(root, kThumbCacheFileName).c_str()) == 0;
-    SetDlgItemTextW(dlg, IDC_UNZIPSTATE, fmt2(L"In use: %s (%s)", root, fileSizeText(thumbsInRoot && all >= thumbs ? all - thumbs : all)).c_str());
+    const auto free = diskFreeBytes(root);
+    SetDlgItemTextW(dlg, IDC_UNZIPSTATE, unzipStateText(root, thumbsInRoot && all >= thumbs ? all - thumbs : all, free.has_value(), free.value_or(0)).c_str());
     SetDlgItemTextW(dlg, IDC_THUMBSTATE, fmt1(L"Thumbnails stored now: %s", fileSizeText(thumbs)).c_str());
 }
 
@@ -447,7 +449,7 @@ INT_PTR CALLBACK archivePageProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (!picked.empty()) SetDlgItemTextW(dlg, IDC_UNZIPDIR, picked.c_str()); // EN_CHANGE 會標記變更
             return TRUE;
         }
-        if ((id == IDC_UNZIPDIR || id == IDC_PINNED || id == IDC_PASSWORDS || id == IDC_THUMBCACHE) && code == EN_CHANGE) { markChanged(dlg); return TRUE; }
+        if ((id == IDC_UNZIPDIR || id == IDC_PINNED || id == IDC_PASSWORDS || id == IDC_THUMBCACHE || id == IDC_UNZIPRESERVE) && code == EN_CHANGE) { markChanged(dlg); return TRUE; }
         if (id == IDC_THUMBCLEAR) {
             if (st->info->onClearThumbs) st->info->onClearThumbs();
             updateUnzipState(dlg, st->info->unzipRootInUse, st->info->thumbCachePath);
@@ -553,6 +555,16 @@ void showPluginDetail(HWND dlg, const SheetState& st) {
         const PluginEntry& e = plugins[static_cast<size_t>(row)];
         if (e.manifest.ok()) text = fmt1(L"Version: %s", e.manifest.manifest.version) + L"\n";
         text += fmt1(L"File: %s", e.dllPath);
+        if (e.manifest.ok()) { // 哪一類、認哪些副檔名：清單那一欄放不下全部（壓縮檔 plugin 有十幾個）
+            const auto extensionsOf = [](const std::vector<PluginFormatDecl>& decls) {
+                std::vector<std::wstring> all;
+                for (const auto& d : decls) all.insert(all.end(), d.extensions.begin(), d.extensions.end());
+                return joinExtensions(all, L", ");
+            };
+            const PluginManifest& m = e.manifest.manifest;
+            if (!m.formats.empty()) text += L"\n" + fmt1(L"Image formats: %s", extensionsOf(m.formats));
+            if (!m.archives.empty()) text += L"\n" + fmt1(L"Archive formats: %s", extensionsOf(m.archives));
+        }
         if (!e.builtInOverlap.empty())
             text += L"\n" + fmt1(L"Opened by mpainter itself, not by this plugin: %s", joinExtensions(e.builtInOverlap, L", "));
         if (std::wstring problem = pluginProblemText(e, loadResultOf(st, e.id)); !problem.empty()) text += L"\n" + problem;

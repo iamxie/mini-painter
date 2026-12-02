@@ -99,7 +99,8 @@ litigation is filed.
 
 -----------------------------------------------------------------------
 bit7z 4.1.0 (https://github.com/rikyoz/bit7z)
-C++ wrapper around the 7-Zip shared library. Statically linked, unmodified.
+C++ wrapper around the 7-Zip shared library. Statically linked, unmodified, into
+mpainter.exe and into the archive plugin (plugins\sevenzip\sevenzip.dll).
 License: Mozilla Public License, version 2.0.
 Source code: https://github.com/rikyoz/bit7z (tag v4.1.0; built via vcpkg).
 -----------------------------------------------------------------------
@@ -484,11 +485,18 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 7-Zip 26.05 - 7z.dll (https://www.7-zip.org / https://github.com/ip7z/7zip)
 Copyright (C) 1999-2026 Igor Pavlov.
 
-mpainter does not link any 7-Zip code into mpainter.exe. It loads the
-unmodified official 7z.dll from 7-Zip 26.05 at run time (the file next to
-mpainter.exe) to read zip / 7z / rar archives. As permitted by LGPL
+mpainter does not link any 7-Zip code into mpainter.exe or into its
+plugins. It loads the unmodified official 7z.dll from 7-Zip 26.05 at run
+time (the file next to mpainter.exe): the archive plugin
+(plugins\sevenzip\sevenzip.dll) uses it to read zip / 7z / rar / tar
+archives, and mpainter.exe uses it to unpack updates. As permitted by LGPL
 section 6, you may replace 7z.dll with another build that provides the
 same interface, for example a newer 7-Zip release.
+
+The archive plugin is compiled against the interface declarations of 7-Zip
+26.05 (CPP/7zip/Archive/IArchive.h and the headers it includes): the
+layouts of the interfaces and their constants, which it needs to call
+7z.dll. No 7-Zip function is compiled or linked into it.
 
 The complete source code of 7-Zip 26.05 is published next to every
 mpainter release (7z2605-src.7z, SHA-256

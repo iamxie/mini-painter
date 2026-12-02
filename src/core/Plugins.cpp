@@ -7,7 +7,6 @@
 #include <mutex>
 
 #include "core/AppInfo.h"
-#include "core/FolderNav.h"
 #include "core/ImageFormat.h"
 #include "core/PathUtil.h"
 #include "core/PluginRun.h"
@@ -29,10 +28,19 @@ bool containsId(const std::vector<std::wstring>& ids, const std::wstring& id) {
     return false;
 }
 
-// 交給系統 codec 解的格式（HEIF）不算內建：plugin 可以接手。
+// 內建的圖片格式。交給系統 codec 解的格式（HEIF）不算內建：plugin 可以接手。壓縮檔沒有內建的。
 bool isBuiltInExtension(const std::wstring& ext) {
     const ImageFormatInfo* f = imageFormatInfo(imageFormatOfExtension(ext));
-    return (f && !f->systemCodec) || isArchiveExtension(ext);
+    return f && !f->systemCodec;
+}
+
+// 資訊裡宣告的每個副檔名：圖片格式的在前、壓縮檔的在後。
+template <class Fn>
+void forEachDeclaredExtension(const PluginManifest& m, Fn&& fn) {
+    for (const auto& f : m.formats)
+        for (const auto& ext : f.extensions) fn(ext, false);
+    for (const auto& f : m.archives)
+        for (const auto& ext : f.extensions) fn(ext, true);
 }
 
 // 生效中的那一組。背景的預先解碼也會讀，用 mutex 保護 shared_ptr 本身。
@@ -159,9 +167,9 @@ std::vector<PluginEntry> scanPlugins(const std::wstring& pluginsDir) {
         if (GetFileAttributesW(e.dllPath.c_str()) == INVALID_FILE_ATTRIBUTES) return true;
         e.manifest = readPluginManifest(e.dllPath);
         if (e.manifest.ok())
-            for (const auto& f : e.manifest.manifest.formats)
-                for (const auto& ext : f.extensions)
-                    if (isBuiltInExtension(ext) && !containsId(e.builtInOverlap, ext)) e.builtInOverlap.push_back(ext);
+            forEachDeclaredExtension(e.manifest.manifest, [&](const std::wstring& ext, bool) {
+                if (isBuiltInExtension(ext) && !containsId(e.builtInOverlap, ext)) e.builtInOverlap.push_back(ext);
+            });
         out.push_back(std::move(e));
         return true;
     });
@@ -172,9 +180,9 @@ std::vector<PluginEntry> scanPlugins(const std::wstring& pluginsDir) {
 std::vector<std::wstring> pluginEffectiveExtensions(const PluginEntry& e) {
     std::vector<std::wstring> out;
     if (!e.manifest.ok()) return out;
-    for (const auto& f : e.manifest.manifest.formats)
-        for (const auto& ext : f.extensions)
-            if (!isBuiltInExtension(ext) && !containsId(out, ext)) out.push_back(ext);
+    forEachDeclaredExtension(e.manifest.manifest, [&](const std::wstring& ext, bool) {
+        if (!isBuiltInExtension(ext) && !containsId(out, ext)) out.push_back(ext);
+    });
     return out;
 }
 
@@ -229,6 +237,14 @@ const PluginSet::Plugin* PluginSet::pluginForExtension(const std::wstring& ext) 
     return nullptr;
 }
 
+const PluginSet::Plugin* PluginSet::archivePluginForExtension(const std::wstring& ext) const {
+    const std::wstring lower = lowerCopy(ext);
+    for (const auto& p : plugins_)
+        for (const auto& e : p.archiveExtensions)
+            if (e == lower) return &p;
+    return nullptr;
+}
+
 std::shared_ptr<PluginSet> loadPlugins(const std::vector<PluginEntry>& entries, const std::vector<std::wstring>& enabledIds,
                                        std::vector<PluginLoadResult>& results) {
     auto set = std::make_shared<PluginSet>();
@@ -252,29 +268,42 @@ std::shared_ptr<PluginSet> loadPlugins(const std::vector<PluginEntry>& entries, 
             if (!module) r.systemError = GetLastError();
         }
         if (!module) { done(PluginLoadError::LoadFailed, nullptr); continue; }
-        auto entry = reinterpret_cast<MpPluginGetFuncs>(GetProcAddress(module, MP_PLUGIN_ENTRY_NAME));
-        if (!entry) { done(PluginLoadError::NoEntry, module); continue; }
-        // 照資訊宣告的版本講話：v1 的 plugin 只認得 1。
-        const unsigned api = e.manifest.manifest.api;
+        // 宣告了哪一類的格式，就要有那一類的入口函式。照資訊宣告的版本講話：v1 的 plugin 只認得 1。
+        const PluginManifest& manifest = e.manifest.manifest;
+        const unsigned api = manifest.api;
+        const bool wantImage = !manifest.formats.empty(), wantArchive = !manifest.archives.empty();
+        auto imageEntry = reinterpret_cast<MpPluginGetFuncs>(GetProcAddress(module, MP_PLUGIN_ENTRY_NAME));
+        auto archiveEntry = reinterpret_cast<MpArchiveGetFuncs>(GetProcAddress(module, MP_ARCHIVE_ENTRY_NAME));
+        if ((wantImage && !imageEntry) || (wantArchive && !archiveEntry)) { done(PluginLoadError::NoEntry, module); continue; }
         const MpPluginFuncs* funcs = nullptr;
-        {
+        const MpArchiveFuncs* archiveFuncs = nullptr;
+        if (wantImage) {
             PluginCallScope scope(e.id, "getFuncs", e.dllPath);
-            funcs = entry(api);
+            funcs = imageEntry(api);
         }
-        if (!funcs || funcs->apiVersion != api || !funcs->probe || !funcs->readSize || !funcs->decode) {
+        if (wantArchive) {
+            PluginCallScope scope(e.id, "getArchiveFuncs", e.dllPath);
+            archiveFuncs = archiveEntry(api);
+        }
+        const bool imageOk = !wantImage || (funcs && funcs->apiVersion == api && funcs->probe && funcs->readSize && funcs->decode);
+        const bool archiveOk = !wantArchive || (archiveFuncs && archiveFuncs->apiVersion == api && archiveFuncs->probe &&
+                                                archiveFuncs->open && archiveFuncs->list && archiveFuncs->extract &&
+                                                archiveFuncs->test && archiveFuncs->close);
+        if (!imageOk || !archiveOk) {
             done(PluginLoadError::Incompatible, module);
             continue;
         }
         PluginSet::Plugin p;
         p.id = e.id;
-        p.manifest = e.manifest.manifest;
-        for (const auto& ext : pluginEffectiveExtensions(e))
-            if (!containsId(taken, ext)) {
-                p.extensions.push_back(ext);
-                taken.push_back(ext);
-            }
+        p.manifest = manifest;
+        forEachDeclaredExtension(manifest, [&](const std::wstring& ext, bool archive) {
+            if (isBuiltInExtension(ext) || containsId(taken, ext)) return;
+            (archive ? p.archiveExtensions : p.extensions).push_back(ext);
+            taken.push_back(ext);
+        });
         p.module = module;
         p.funcs = funcs;
+        p.archiveFuncs = archiveFuncs;
         set->plugins_.push_back(std::move(p));
         results.push_back(r);
     }
@@ -384,7 +413,7 @@ PluginMatch matchPluginFile(const std::wstring& path) {
     MappedFile file(path);
     if (!file.data) return m;
     for (const auto& p : set->plugins()) {
-        if (p.extensions.empty()) continue; // 全部被內建或別的 plugin 拿走：不接手任何檔
+        if (!p.funcs || p.extensions.empty()) continue; // 不是讀圖的，或全部被內建或別的 plugin 拿走：不接手任何檔
         const size_t size = p.manifest.api == 1 ? std::min<size_t>(file.size, MP_PLUGIN_PROBE_BYTES) : file.size;
         int32_t format = -1;
         bool readable = false;
@@ -462,6 +491,60 @@ PluginDecoded pluginDecode(const PluginMatch& m, const std::wstring& path) {
     // 解析度：plugin 沒給、或不合理（同 WIC 的路徑）就是 96。
     if (info.dpiX >= 1 && info.dpiX <= 100000 && info.dpiY >= 1 && info.dpiY <= 100000) out.dpi = Dpi{info.dpiX, info.dpiY};
     return out;
+}
+
+bool pluginHandlesArchiveExtension(const std::wstring& ext) {
+    auto set = activePlugins();
+    return set && set->archivePluginForExtension(ext) != nullptr;
+}
+
+std::vector<std::wstring> pluginArchiveExtensions() {
+    std::vector<std::wstring> out;
+    if (auto set = activePlugins())
+        for (const auto& p : set->plugins())
+            for (const auto& e : p.archiveExtensions) out.push_back(e);
+    return out;
+}
+
+ArchivePluginMatch probeArchivePlugins(const std::wstring& path) {
+    ArchivePluginMatch m;
+    auto set = activePlugins();
+    if (!set) return m;
+    const bool any = std::any_of(set->plugins().begin(), set->plugins().end(),
+                                 [](const PluginSet::Plugin& p) { return p.archiveFuncs && !p.archiveExtensions.empty(); });
+    if (!any) return m; // 沒有壓縮檔 plugin：不必讀檔
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return m;
+    uint8_t head[MP_ARCHIVE_PROBE_BYTES];
+    DWORD got = 0;
+    const bool ok = ReadFile(h, head, sizeof(head), &got, nullptr) && got > 0;
+    CloseHandle(h);
+    if (!ok) return m;
+    for (const auto& p : set->plugins()) {
+        if (!p.archiveFuncs || p.archiveExtensions.empty()) continue; // 副檔名全被別人拿走的不接手任何檔
+        int32_t mine = 0;
+        {
+            PluginCallScope scope(p.id, "archive probe", path);
+            mine = p.archiveFuncs->probe(path.c_str(), head, got);
+        }
+        if (!mine) continue;
+        m.set = set;
+        m.plugin = &p;
+        return m;
+    }
+    return m;
+}
+
+ArchivePluginMatch matchArchivePlugin(const std::wstring& path) {
+    if (auto set = activePlugins())
+        if (const PluginSet::Plugin* p = set->archivePluginForExtension(extensionOf(path))) {
+            ArchivePluginMatch m;
+            m.set = set;
+            m.plugin = p;
+            return m;
+        }
+    return probeArchivePlugins(path);
 }
 
 } // namespace mp

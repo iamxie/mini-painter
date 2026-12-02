@@ -349,6 +349,17 @@ TEST_CASE("planBook：壓縮檔解到 dest；加密時試密碼列表；都不�
     CHECK(p.extracted.status == ArchiveStatus::NeedPassword);
     CHECK(p.dest.empty());
     CHECK_FALSE(exists(dest3));
+
+    // 保留空間照 BookRequest 的：要保留的比磁碟總共有的還多就不解。保留值不同的要求不算同一個（要重新準備）。
+    BookRequest roomy;
+    roomy.reserveBytes = UINT64_MAX / 2;
+    std::wstring dest4 = root + L"\\tmp\\pre4";
+    p = planBook(root + L"\\B.zip", roomy, dest4, nullptr);
+    CHECK_FALSE(p.usable());
+    CHECK(p.extracted.status == ArchiveStatus::NoSpace);
+    CHECK_FALSE(exists(dest4));
+    CHECK(roomy != BookRequest{});
+    CHECK(BookRequest{}.reserveBytes == kArchiveMinReserveBytes);
 }
 
 TEST_CASE("Prefetch 換本：資料夾，背景查到下一本並先解第一屏；takeBook 只給那一本、只給一次") {

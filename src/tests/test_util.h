@@ -11,8 +11,11 @@ namespace mp::test {
 std::wstring exeDir();
 // CMake（MP_7Z_DLL）複製到測試程式旁的 7z.dll。
 std::wstring dllPath();
-// 載入 7z.dll；找不到時用看得懂的訊息讓測試失敗。
+// 用到壓縮檔的測試先呼叫：載入 7z.dll（自動更新的 extractAll、測試自己造壓縮檔都要），並確認隨附的壓縮檔 plugin
+// （sevenzip，每個 test case 開始時 listener 已經設成生效中的）在。缺了就用看得懂的訊息讓測試失敗。
 void requireArchiveLibrary();
+// 生效中的 plugin 換成測試程式旁 plugins\ 底下的這幾個（隨附的：jxl、dng、sevenzip）。載不起來就讓測試失敗。
+void activateBundledPlugins(const std::vector<std::wstring>& ids);
 // 二進位 fixture：先找測試程式旁的 fixtures\（建置時複製過去的），沒有再用原始碼樹的路徑。
 std::wstring fixturePath(const wchar_t* name);
 

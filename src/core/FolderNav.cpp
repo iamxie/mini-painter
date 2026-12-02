@@ -5,27 +5,21 @@
 
 #include <algorithm>
 
+#include "core/Plugins.h"
 #include "core/TextUtil.h"
 
 namespace mp {
 
-static const wchar_t* const kArchiveExts[] = {L".zip", L".7z", L".rar", L".cbz", L".cb7", L".cbr"};
-static const wchar_t* const kComicExts[] = {L".cbz", L".cb7", L".cbr"};
+static const wchar_t* const kComicExts[] = {L".cbz", L".cb7", L".cbr", L".cbt"};
 
-bool isArchiveExtension(const std::wstring& ext) {
-    std::wstring lower = lowerCopy(ext);
-    for (auto* e : kArchiveExts)
-        if (lower == e) return true;
-    return false;
-}
+bool isArchiveExtension(const std::wstring& ext) { return pluginHandlesArchiveExtension(ext); }
 
-const std::vector<std::wstring>& archiveExtensions() {
-    static const std::vector<std::wstring> v(std::begin(kArchiveExts), std::end(kArchiveExts));
-    return v;
-}
+std::vector<std::wstring> archiveExtensions() { return pluginArchiveExtensions(); }
 
-const std::vector<std::wstring>& comicExtensions() {
-    static const std::vector<std::wstring> v(std::begin(kComicExts), std::end(kComicExts));
+std::vector<std::wstring> comicExtensions() {
+    std::vector<std::wstring> v;
+    for (auto* e : kComicExts)
+        if (isArchiveExtension(e)) v.push_back(e);
     return v;
 }
 

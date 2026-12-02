@@ -26,6 +26,34 @@ TEST_CASE("defaultUnzipRoot / fallbackUnzipRoot / resolveUnzipRoot") {
     CHECK(resolveUnzipRoot(L" D:\\tmp\\x ", L"C:\\Tools") == L"D:\\tmp\\x");
 }
 
+TEST_CASE("diskFreeBytes：那個磁碟剩的空間；資料夾還沒建就看上面存在的那一層；磁碟不存在查不到") {
+    std::wstring root = testRoot(L"free");
+    REQUIRE(createDirectories(root));
+    const auto free = diskFreeBytes(root);
+    REQUIRE(free);
+    CHECK(*free > 0);
+    // 同一個磁碟的另一個資料夾：數字差不多（中間別的程式可能寫了檔，所以不比相等）。
+    REQUIRE(createDirectories(root + L"\\sub"));
+    const auto sub = diskFreeBytes(root + L"\\sub");
+    REQUIRE(sub);
+    CHECK(*sub > *free / 2);
+    CHECK(*sub < *free * 2);
+    // 還沒建的資料夾（結尾有沒有反斜線都一樣）：同一個磁碟的數字。
+    const auto missing = diskFreeBytes(root + L"\\nothing\\here\\");
+    REQUIRE(missing);
+    CHECK(*missing > *free / 2);
+    CHECK(*missing < *free * 2);
+    removeDirectoryRecursive(root);
+    // 沒有這個磁碟、不是路徑。
+    wchar_t letter = 0;
+    const DWORD drives = GetLogicalDrives();
+    for (wchar_t c = L'Z'; c >= L'D' && !letter; --c)
+        if (!(drives & (1u << (c - L'A')))) letter = c;
+    REQUIRE(letter != 0);
+    CHECK_FALSE(diskFreeBytes(std::wstring(1, letter) + L":\\temp\\x"));
+    CHECK_FALSE(diskFreeBytes(L""));
+}
+
 TEST_CASE("directorySize：遞迴加總，不存在回 0") {
     std::wstring root = testRoot(L"size");
     removeDirectoryRecursive(root);

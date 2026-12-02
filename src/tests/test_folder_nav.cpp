@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "core/FolderNav.h"
+#include "core/Plugins.h"
 #include "test_util.h"
 
 using namespace mp;
@@ -16,17 +17,24 @@ TEST_CASE("isSupportedExtension / extensionOf") {
     CHECK(extensionOf(L"x") == L"");
 }
 
-TEST_CASE("isArchiveExtension / archiveExtensions / comicExtensions") {
+TEST_CASE("isArchiveExtension / archiveExtensions / comicExtensions：來自生效中的壓縮檔 plugin") {
+    mp::test::requireArchiveLibrary(); // 隨附的 sevenzip
     CHECK(isArchiveExtension(L".ZIP"));
     CHECK(isArchiveExtension(L".7z"));
     CHECK(isArchiveExtension(L".cbr"));
     CHECK_FALSE(isArchiveExtension(L".jpg"));
-    CHECK_FALSE(isArchiveExtension(L".tar"));
+    CHECK_FALSE(isArchiveExtension(L".iso")); // 7z.dll 讀得了，但第一版沒宣告
     for (auto* e : {L".zip", L".7z", L".rar", L".cbz", L".cb7", L".cbr"}) CHECK(isArchiveExtension(e));
+    for (auto* e : {L".tar", L".cbt", L".tgz", L".tbz", L".tbz2", L".txz", L".gz", L".bz2", L".xz"}) CHECK(isArchiveExtension(e));
     for (const auto& e : archiveExtensions()) CHECK(isArchiveExtension(e));
-    CHECK(comicExtensions().size() < archiveExtensions().size()); // 一般的 zip / 7z / rar 不算漫畫專用
-    for (const auto& e : comicExtensions()) CHECK(isArchiveExtension(e));
+    CHECK(comicExtensions() == std::vector<std::wstring>{L".cbz", L".cb7", L".cbr", L".cbt"}); // 一般的 zip / 7z / rar 不算漫畫專用
     for (const auto& e : archiveExtensions()) CHECK_FALSE(isSupportedExtension(e));
+
+    // 沒有壓縮檔 plugin：一個都不算。
+    setActivePlugins(nullptr);
+    CHECK_FALSE(isArchiveExtension(L".zip"));
+    CHECK(archiveExtensions().empty());
+    CHECK(comicExtensions().empty());
 }
 
 TEST_CASE("sortLogical：數字照大小、資料夾分開") {

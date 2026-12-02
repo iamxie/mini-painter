@@ -19,11 +19,12 @@ bool validExtension(const std::wstring& ext) {
 }
 
 // "名稱|.a;.b" → PluginFormatDecl。不合格回 false 與說明。
-bool parseFormat(const std::wstring& value, PluginFormatDecl& out, std::wstring& problem) {
+// kind 是那一行的 key（format 或 archive），只用在說明裡。
+bool parseFormat(const std::wstring& kind, const std::wstring& value, PluginFormatDecl& out, std::wstring& problem) {
     const size_t bar = value.find(L'|');
-    if (bar == std::wstring::npos) { problem = L"format line has no '|': " + value; return false; }
+    if (bar == std::wstring::npos) { problem = kind + L" line has no '|': " + value; return false; }
     out.name = trim(value.substr(0, bar));
-    if (out.name.empty()) { problem = L"format line has no name: " + value; return false; }
+    if (out.name.empty()) { problem = kind + L" line has no name: " + value; return false; }
     std::wstring rest = value.substr(bar + 1);
     size_t p = 0;
     while (p <= rest.size()) {
@@ -38,7 +39,7 @@ bool parseFormat(const std::wstring& value, PluginFormatDecl& out, std::wstring&
         if (semi == std::wstring::npos) break;
         p = semi + 1;
     }
-    if (out.extensions.empty()) { problem = L"format line has no extension: " + value; return false; }
+    if (out.extensions.empty()) { problem = kind + L" line has no extension: " + value; return false; }
     return true;
 }
 
@@ -72,16 +73,17 @@ bool parsePluginManifest(const std::string& utf8, PluginManifest& out, std::wstr
             out.name = value;
         } else if (key == L"version") {
             out.version = value;
-        } else if (key == L"format") {
+        } else if (key == L"format" || key == L"archive") {
             PluginFormatDecl f;
-            if (!parseFormat(value, f, problem)) return false;
-            out.formats.push_back(std::move(f));
+            if (!parseFormat(key, value, f, problem)) return false;
+            (key == L"format" ? out.formats : out.archives).push_back(std::move(f));
         }
     }
     if (!haveApi) { problem = L"missing api"; return false; }
     if (out.name.empty()) { problem = L"missing name"; return false; }
     if (out.version.empty()) { problem = L"missing version"; return false; }
-    if (out.formats.empty()) { problem = L"no format"; return false; }
+    if (out.formats.empty() && out.archives.empty()) { problem = L"no format"; return false; }
+    if (!out.archives.empty() && out.api < kManifestArchiveApi) { problem = L"archive lines need api 3 or later"; return false; }
     return true;
 }
 

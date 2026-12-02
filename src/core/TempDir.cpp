@@ -37,6 +37,19 @@ std::wstring resolveUnzipRoot(const std::wstring& setting, const std::wstring& e
     return setting.substr(a, b - a + 1);
 }
 
+std::optional<uint64_t> diskFreeBytes(const std::wstring& dir) {
+    // 資料夾還沒建（暫存資料夾第一次開壓縮檔才建）：往上找到存在的那一層，同一個磁碟。
+    std::wstring at = dir;
+    for (;;) {
+        ULARGE_INTEGER freeBytes{};
+        if (GetDiskFreeSpaceExW(at.c_str(), &freeBytes, nullptr, nullptr)) return freeBytes.QuadPart;
+        while (!at.empty() && (at.back() == L'\\' || at.back() == L'/')) at.pop_back();
+        const size_t slash = at.find_last_of(L"\\/");
+        if (slash == std::wstring::npos) return std::nullopt;
+        at.resize(slash + 1); // 留著結尾的反斜線：「C:\」才是磁碟的根
+    }
+}
+
 uint64_t directorySize(const std::wstring& dir) {
     uint64_t total = 0;
     forEachDirEntry(dir, [&](const DirEntry& e) {

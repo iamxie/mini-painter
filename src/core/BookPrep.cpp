@@ -21,7 +21,8 @@ constexpr auto kTakePoll = std::chrono::milliseconds(50);
 
 bool BookRequest::operator==(const BookRequest& o) const {
     return samePath(fromBook, o.fromBook) && dir == o.dir && twoPage == o.twoPage && firstAlone == o.firstAlone &&
-           shiftOne == o.shiftOne && pinned == o.pinned && passwords == o.passwords && archiveRoot == o.archiveRoot;
+           shiftOne == o.shiftOne && pinned == o.pinned && passwords == o.passwords && archiveRoot == o.archiveRoot &&
+           reserveBytes == o.reserveBytes;
 }
 
 bool BookPlan::usable() const { return !book.empty() && !files.empty() && (!archive || extracted.usable()); }
@@ -43,6 +44,7 @@ BookPlan planBook(const std::wstring& book, const BookRequest& req, const std::w
         p.archive = true;
         ExtractOptions o;
         o.progress = progress;
+        o.reserveBytes = req.reserveBytes;
         PasswordHooks hooks;
         hooks.cancelled = cancelled;
         PasswordExtract x = extractWithPasswords(book, dest, o, req.passwords, hooks);
@@ -226,7 +228,7 @@ void BookPreparer::prepare(const BookRequest& req, uint64_t generation) {
             neighbor_ = target.empty() ? Neighbor::None : Neighbor::Found;
             neighborPath_ = target;
         }
-        if (!target.empty() && !isDirectoryPath(target) && !req.archiveRoot.empty() && archiveLibraryLoaded())
+        if (!target.empty() && !isDirectoryPath(target) && !req.archiveRoot.empty())
             dest = req.archiveRoot + L"\\pre" + std::to_wstring(++destSeq_);
     }
     done_.notify_all(); // 等著接手的人：鄰居是哪一本知道了

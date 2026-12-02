@@ -123,7 +123,7 @@ BEGIN
     AUTOCHECKBOX    "Warn before saving to a format that drops metadata (Exif, ICC…)", IDC_PROF_WARNMETA, 126, 148, 160, 18, BS_TOP | BS_MULTILINE
 END
 
-IDD_SET_ARCHIVE DIALOGEX 0, 0, 300, 242
+IDD_SET_ARCHIVE DIALOGEX 0, 0, 300, 262
 STYLE DS_SETFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
 CAPTION "Archives"
 FONT MP_DIALOG_FONT_PT, MP_UI_FONT
@@ -131,18 +131,21 @@ BEGIN
     LTEXT           "Unpack to:", -1, 8, 10, 56, 10
     EDITTEXT        IDC_UNZIPDIR, 66, 8, 172, 14, ES_AUTOHSCROLL
     PUSHBUTTON      "Browse…", IDC_UNZIPBROWSE, 242, 8, 50, 14
-    LTEXT           "Leave empty to use the “temp” folder next to mpainter.exe (the system temp folder if that cannot be created). Unpacked files (decrypted) stay there while viewing and are deleted on exit.", IDC_UNZIPNOTE, 8, 26, 284, 26
+    LTEXT           "To show an archive, mpainter first unpacks all of its images into this folder. The unpacked files (decrypted) are deleted when you leave the archive or close mpainter. Leave empty to use the “temp” folder next to mpainter.exe.", IDC_UNZIPNOTE, 8, 26, 284, 26
     LTEXT           "", IDC_UNZIPSTATE, 8, 54, 284, 18
-    LTEXT           "Show first (one file name per line):", -1, 8, 76, 138, 10
-    EDITTEXT        IDC_PINNED, 8, 88, 138, 68, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
-    LTEXT           "Passwords to try (one per line):", -1, 154, 76, 138, 10
-    EDITTEXT        IDC_PASSWORDS, 154, 88, 138, 68, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
-    LTEXT           "Passwords are kept unencrypted in mpainter.ini. A password that opens an archive is added here automatically. Leading and trailing spaces count.", IDC_PWNOTE, 8, 160, 284, 26
-    LTEXT           "Thumbnail cache limit (MB):", -1, 8, 192, 120, 10
-    EDITTEXT        IDC_THUMBCACHE, 130, 190, 40, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
-    PUSHBUTTON      "Clear thumbnails", IDC_THUMBCLEAR, 200, 189, 92, 14
-    LTEXT           "", IDC_THUMBSTATE, 8, 206, 284, 10
-    LTEXT           "Browse Folder keeps the thumbnails it makes here, so folders open faster next time. Over the limit, the ones unused for the longest are dropped. 0 keeps none.", IDC_THUMBNOTE, 8, 218, 284, 20
+    LTEXT           "Keep free on the drive (GB):", -1, 8, 76, 120, 10
+    EDITTEXT        IDC_UNZIPRESERVE, 130, 74, 40, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT           "Archives that would leave less free space than this on that drive are not unpacked.", IDC_UNZIPRESERVENOTE, 8, 90, 284, 18
+    LTEXT           "Show first (one file name per line):", -1, 8, 112, 138, 10
+    EDITTEXT        IDC_PINNED, 8, 124, 138, 52, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
+    LTEXT           "Passwords to try (one per line):", -1, 154, 112, 138, 10
+    EDITTEXT        IDC_PASSWORDS, 154, 124, 138, 52, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL
+    LTEXT           "Passwords are kept unencrypted in mpainter.ini. A password that opens an archive is added here automatically. Leading and trailing spaces count.", IDC_PWNOTE, 8, 180, 284, 26
+    LTEXT           "Thumbnail cache limit (MB):", -1, 8, 212, 120, 10
+    EDITTEXT        IDC_THUMBCACHE, 130, 210, 40, 12, ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP
+    PUSHBUTTON      "Clear thumbnails", IDC_THUMBCLEAR, 200, 209, 92, 14
+    LTEXT           "", IDC_THUMBSTATE, 8, 226, 284, 10
+    LTEXT           "Browse Folder keeps the thumbnails it makes here, so folders open faster next time. Over the limit, the ones unused for the longest are dropped. 0 keeps none.", IDC_THUMBNOTE, 8, 238, 284, 20
 END
 
 IDD_SET_WINDOWS DIALOGEX 0, 0, 300, 110

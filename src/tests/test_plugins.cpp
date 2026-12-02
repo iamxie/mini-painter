@@ -179,8 +179,9 @@ TEST_CASE("scanPlugins：只認 <id>\\<id>.dll，照 id 排序（不分大小寫
     REQUIRE(entries.size() == 2);
     CHECK(entries[0].id == L"Alpha");
     CHECK(entries[1].id == L"beta");
-    CHECK(entries[0].builtInOverlap == std::vector<std::wstring>{L".png", L".zip", L".cbz"});
-    CHECK(pluginEffectiveExtensions(entries[0]) == std::vector<std::wstring>{L".aaa"});
+    // 壓縮檔的副檔名不是內建的（都來自 plugin）：宣告成圖片格式也照給，和別的 plugin 撞到才是衝突。
+    CHECK(entries[0].builtInOverlap == std::vector<std::wstring>{L".png"});
+    CHECK(pluginEffectiveExtensions(entries[0]) == std::vector<std::wstring>{L".zip", L".aaa", L".cbz"});
     CHECK(entries[1].builtInOverlap.empty());
     CHECK(pluginEffectiveExtensions(entries[1]) == std::vector<std::wstring>{L".mpt", L".mpt2", L".mpu"});
 }
@@ -213,7 +214,7 @@ TEST_CASE("loadPlugins：只載入要啟用的；資訊、介面版本、匯出�
     installPlugin(dir, L"off", manifestWith("format=O|.off\n").c_str());
     installPlugin(dir, L"nomanifest");
     setManifest(dir + L"\\nomanifest\\nomanifest.dll", nullptr);
-    installPlugin(dir, L"newapi", "api=3\nname=N\nversion=1\nformat=N|.new\n");
+    installPlugin(dir, L"newapi", "api=99\nname=N\nversion=1\nformat=N|.new\n");
     installPlugin(dir, L"badapi", manifestWith("format=B|.bad\n").c_str());
     installPlugin(dir, L"nullentry", manifestWith("format=N|.nul\n").c_str());
     installPlugin(dir, L"noexport", manifestWith("format=E|.noe\n").c_str(), dllPath()); // 7z.dll 加上資訊：沒有 mpPluginGetFuncs
@@ -708,7 +709,7 @@ TEST_CASE("pluginEnabled / enabledPluginIds：有紀錄看紀錄（只有 on 算
 TEST_CASE("pluginDisplayName、pluginStaticCheck；介面版本不同的不算衝突") {
     const std::wstring dir = freshDir(L"static");
     installPlugin(dir, L"a", manifestWith("format=A|.mpt\n").c_str());
-    installPlugin(dir, L"newapi", "api=3\nname=N\nversion=1\nformat=N|.mpt\n");
+    installPlugin(dir, L"newapi", "api=99\nname=N\nversion=1\nformat=N|.mpt\n");
     installPlugin(dir, L"nomanifest");
     setManifest(dir + L"\\nomanifest\\nomanifest.dll", nullptr);
     const auto entries = scanPlugins(dir);
@@ -883,7 +884,7 @@ TEST_CASE("pluginProblemText / pluginStatusText：用不了的原因、設定頁
     const std::wstring dir = freshDir(L"problem");
     installPlugin(dir, L"good");
     installPlugin(dir, L"invalid", "api=1\nname=I\nversion=1\n");
-    installPlugin(dir, L"newapi", "api=3\nname=N\nversion=1\nformat=N|.new\n");
+    installPlugin(dir, L"newapi", "api=99\nname=N\nversion=1\nformat=N|.new\n");
     installPlugin(dir, L"nomanifest");
     setManifest(dir + L"\\nomanifest\\nomanifest.dll", nullptr);
     writeBytes(dir + L"\\notpe\\notpe.dll", "x");
@@ -903,12 +904,12 @@ TEST_CASE("pluginProblemText / pluginStatusText：用不了的原因、設定頁
     CHECK(has(pluginProblemText(good, &failed), L"The plugin could not be loaded: "));
     CHECK(has(pluginProblemText(good, &failed), L"(LoadLibrary error 126)"));
     const PluginLoadResult noEntry{L"good", PluginLoadError::NoEntry, 0};
-    CHECK(pluginProblemText(good, &noEntry) == L"This is not an mpainter plugin. (no mpPluginGetFuncs export)");
+    CHECK(pluginProblemText(good, &noEntry) == L"This is not an mpainter plugin. (missing export: mpPluginGetFuncs for image formats, mpArchiveGetFuncs for archive formats)");
     const PluginLoadResult incompatible{L"good", PluginLoadError::Incompatible, 0};
-    CHECK(has(pluginProblemText(good, &incompatible), L"(mpPluginGetFuncs returned no usable table)"));
+    CHECK(has(pluginProblemText(good, &incompatible), L"(the entry function returned no usable table)"));
     CHECK(pluginProblemText(entry(L"invalid"), nullptr) == L"The plugin information is not valid. (bad manifest: no format)");
     CHECK(pluginProblemText(entry(L"newapi"), nullptr) ==
-          L"This plugin was made for a different version of mpainter. (plugin api 3, mpainter api 1-2)");
+          L"This plugin was made for a different version of mpainter. (plugin api 99, mpainter api 1-3)");
     CHECK(pluginProblemText(entry(L"nomanifest"), nullptr) == L"This is not an mpainter plugin. (no MPAINTER_PLUGIN resource)");
     CHECK(has(pluginProblemText(entry(L"notpe"), nullptr), L"The plugin file could not be read. (manifest unreadable, error "));
 

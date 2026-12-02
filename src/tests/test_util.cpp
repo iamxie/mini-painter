@@ -116,14 +116,26 @@ private:
     std::thread th_;
 };
 
+// 每個 test case 開始時生效的 plugin：測試程式旁的 sevenzip（隨附、預設啟用的壓縮檔 plugin），和發佈出去的程式一樣。
+// 只載入一次。載不起來時是 nullptr：用到壓縮檔的測試會在 requireArchiveLibrary 說明原因。
+std::shared_ptr<const PluginSet> defaultPlugins() {
+    static const std::shared_ptr<const PluginSet> set = []() -> std::shared_ptr<const PluginSet> {
+        std::vector<PluginLoadResult> results;
+        std::shared_ptr<PluginSet> s = loadPlugins(scanPlugins(exeDir() + L"plugins"), {L"sevenzip"}, results);
+        if (s->plugins().empty()) return nullptr;
+        return s;
+    }();
+    return set;
+}
+
 class Listener : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
     void testRunStarting(const Catch::TestRunInfo&) override { sweepDeadRoots(); }
     void testCaseStarting(const Catch::TestCaseInfo& info) override {
-        // 行程全域的狀態：每個 test case 都從空的語系、沒有 plugin、沒有當掉紀錄開始，不靠別的測試收尾。
+        // 行程全域的狀態：每個 test case 都從空的語系、只有隨附的壓縮檔 plugin、沒有當掉紀錄開始，不靠別的測試收尾。
         setActiveLang({});
-        setActivePlugins(nullptr);
+        setActivePlugins(defaultPlugins());
         stopPluginRunLogForTest(true);
         dog_.arm(info.name);
     }
@@ -152,9 +164,20 @@ std::wstring exeDir() {
 std::wstring dllPath() { return exeDir() + L"7z.dll"; }
 
 void requireArchiveLibrary() {
-    if (archiveLibraryLoaded()) return;
     if (!exists(dllPath())) FAIL("7z.dll is not next to mp_tests.exe. Configure with -DMP_7Z_DLL=<path to the official 7z.dll>.");
-    REQUIRE(loadArchiveLibrary(dllPath()));
+    if (!archiveLibraryLoaded()) REQUIRE(loadArchiveLibrary(dllPath()));
+    if (!isArchiveExtension(L".zip")) FAIL("No archive plugin is active: plugins\\sevenzip\\sevenzip.dll is not next to mp_tests.exe, it did not load, or this test replaced the active plugins.");
+}
+
+void activateBundledPlugins(const std::vector<std::wstring>& ids) {
+    std::vector<PluginLoadResult> results;
+    auto set = loadPlugins(scanPlugins(exeDir() + L"plugins"), ids, results);
+    REQUIRE(results.size() == ids.size());
+    for (const auto& r : results) {
+        CAPTURE(r.id);
+        REQUIRE(r.error == PluginLoadError::None);
+    }
+    setActivePlugins(set);
 }
 
 std::wstring fixturePath(const wchar_t* name) {
@@ -265,6 +288,8 @@ void makeArchive(const std::wstring& out, const bit7z::BitInOutFormat& fmt, cons
     if (!mo.password.empty())
         w.setPassword(mo.password, mo.cryptHeaders ? bit7z::EncryptionScope::DataAndHeaders : bit7z::EncryptionScope::DataOnly);
     w.setSolidMode(mo.solid);
+    if (mo.solidBlockFiles > 0) w.setFormatProperty(L"s", std::to_wstring(mo.solidBlockFiles) + L"f");
+    if (mo.method) w.setCompressionMethod(*mo.method);
     std::vector<bit7z::buffer_t> buffers; // addFile 只存參考，buffer 要活到 compressTo 之後
     buffers.reserve(entries.size());
     for (const auto& e : entries) {

@@ -27,6 +27,7 @@ struct BookRequest {
     std::vector<std::wstring> pinned;    // 置頂檔名
     std::vector<std::wstring> passwords; // 壓縮檔加密時試的密碼列表
     std::wstring archiveRoot;            // 壓縮檔解到這底下的新子資料夾；空 = 不預開壓縮檔
+    uint64_t reserveBytes = kArchiveMinReserveBytes; // 解完之後暫存磁碟至少要剩這麼多（ExtractOptions::reserveBytes）
     bool operator==(const BookRequest& o) const;
     bool operator!=(const BookRequest& o) const { return !(*this == o); }
 };

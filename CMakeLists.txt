@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(mpainter VERSION 1.2.0 LANGUAGES C CXX) # C：DNG SDK 附的 libjpeg
+project(mpainter VERSION 1.3.0 LANGUAGES C CXX) # C：DNG SDK 附的 libjpeg
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -151,6 +151,15 @@ set_target_properties(mp_plugin_dng PROPERTIES OUTPUT_NAME dng
 target_include_directories(mp_plugin_dng PRIVATE src)
 target_link_libraries(mp_plugin_dng PRIVATE mp_dng_sdk)
 
+# 壓縮檔 plugin（隨附、預設啟用）：plugins\sevenzip\sevenzip.dll。zip / 7z / rar / tar 家族，包裝 7z.dll（bit7z 靜態連結）。
+# 7z.dll 本體不在這個資料夾：它載入的是 exe 旁那一份（自動更新也用同一份）。id 不能叫 7z：會和官方 7z.dll 同名。
+add_library(mp_plugin_sevenzip SHARED src/plugins/sevenzip/sevenzip.cpp src/plugins/sevenzip/sevenzip.rc)
+set_target_properties(mp_plugin_sevenzip PROPERTIES OUTPUT_NAME sevenzip
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sevenzip"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugin-implib")
+target_include_directories(mp_plugin_sevenzip PRIVATE src)
+target_link_libraries(mp_plugin_sevenzip PRIVATE bit7z::bit7z oleaut32)
+
 option(MP_BUILD_APP "建置主程式（關掉時只建 core 和測試）" ON)
 if(MP_BUILD_APP)
 # 版本號只寫在 project(VERSION)，這裡產生 version.h 給 rc 與關於對話框。
@@ -223,6 +232,8 @@ add_executable(mp_tests
     src/tests/test_metadata_copy.cpp
     src/tests/test_temp_dir.cpp
     src/tests/test_archive.cpp
+    # 壓縮檔 plugin 介面的主程式那一半：用 mp_test_plugin.dll 的假壓縮檔格式指定 plugin 怎麼表現。
+    src/tests/test_archive_plugin.cpp
     src/tests/test_shelf.cpp
     src/tests/test_update.cpp
     src/tests/test_crop.cpp
@@ -256,7 +267,7 @@ add_executable(mp_tests
 target_include_directories(mp_tests SYSTEM PRIVATE "${MP_JXL_INCLUDE}")
 target_compile_definitions(mp_tests PRIVATE ${MP_JXL_DEFS})
 target_link_libraries(mp_tests PRIVATE ${MP_JXL_LIBS} mp_dng_sdk)
-add_dependencies(mp_tests mp_plugin_jxl mp_plugin_dng)
+add_dependencies(mp_tests mp_plugin_jxl mp_plugin_dng mp_plugin_sevenzip)
 # bit7z：測試自己用它現場產 zip / 7z 當 fixture。
 target_link_libraries(mp_tests PRIVATE mp_core mp_render bit7z::bit7z Catch2::Catch2WithMain ws2_32 d2d1 dwrite shell32 comctl32)
 # 測試用的二進位 fixture（rar 沒有開源 writer，只能放現成檔）。建置後複製到測試程式旁的 fixtures\，

@@ -7,11 +7,12 @@
 
 namespace mp {
 
-// 壓縮檔副檔名（小寫、含點）：.zip .7z .rar 與同格式改名的 .cbz .cb7 .cbr。
+// 壓縮檔副檔名（小寫、含點）：生效中的壓縮檔 plugin 認的那些（core/Plugins.h）。主程式自己沒有內建的：
+// 隨附的 sevenzip plugin 認 .zip .7z .rar .cbz .cb7 .cbr 與 tar 家族；沒有壓縮檔 plugin 時是空的。
 bool isArchiveExtension(const std::wstring& ext);
-const std::vector<std::wstring>& archiveExtensions();
-// 只有漫畫專用的三個（.cbz .cb7 .cbr）：登錄「預設程式」只用這些，不搶 zip / 7z / rar 的關聯。
-const std::vector<std::wstring>& comicExtensions();
+std::vector<std::wstring> archiveExtensions();
+// 漫畫專用的（.cbz .cb7 .cbr .cbt 裡生效中的 plugin 認的）：登錄「預設程式」只用這些，不搶 zip / 7z / rar 的關聯。
+std::vector<std::wstring> comicExtensions();
 // 依檔案總管的排序（StrCmpLogicalW）就地排序。
 void sortLogical(std::vector<std::wstring>& paths);
 // 把檔名（不含路徑，不分大小寫）在 pinnedNames 裡的檔案搬到最前面：先依 pinnedNames 的順序，同名的維持原本順序；

@@ -1,4 +1,4 @@
-api=2
+api=3
 name=DNG
 version=1.0.0
 format=Adobe DNG image|.dng

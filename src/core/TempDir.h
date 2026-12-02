@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace mp {
@@ -12,6 +13,10 @@ std::wstring resolveUnzipRoot(const std::wstring& setting, const std::wstring& e
 
 // 遞迴加總資料夾裡所有檔案的大小。不存在回 0。不進連結點。
 uint64_t directorySize(const std::wstring& dir);
+
+// dir 所在的磁碟還剩多少空間給現在這個使用者（有配額時是配額內的）。dir 還不存在時看它上面最近一層存在的資料夾。
+// 查不到（磁碟不存在、某些網路磁碟）回 nullopt。
+std::optional<uint64_t> diskFreeBytes(const std::wstring& dir);
 
 // 遞迴刪資料夾（含唯讀檔）。不存在也算成功。
 bool removeDirectoryRecursive(const std::wstring& dir);

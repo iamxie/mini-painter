@@ -12,6 +12,9 @@ namespace mp {
 constexpr int kPrefetchDefaultMB = 512, kPrefetchMinMB = 0, kPrefetchMaxMB = 65536;
 // 瀏覽資料夾的縮圖快取（core/ThumbCache.h）的容量上限（MB = MiB）：預設值與設定面板允許的範圍。0 = 不留縮圖快取。
 constexpr int kThumbCacheDefaultMB = 500, kThumbCacheMinMB = 0, kThumbCacheMaxMB = 65536;
+// 解壓縮檔之後，暫存位置所在的磁碟至少要剩多少（GB = GiB）：預設值與設定面板允許的範圍。解完會低於它的壓縮檔不解。
+// 0 也還是留 core/Archive.h 的 kArchiveMinReserveBytes。
+constexpr int kUnzipReserveDefaultGB = 1, kUnzipReserveMinGB = 0, kUnzipReserveMaxGB = 65536;
 // 瀏覽資料夾的版面（左欄寬、資料夾樹的高，邏輯像素）存 ini 的範圍。0 = 沒拖過，用預設的版面。
 constexpr int kBrowsePaneMax = 100000;
 // 使用者輸入或 ini 裡的文字 → 上限。不是數字（含空字串）回 fallback，數字夾進範圍。
@@ -81,6 +84,7 @@ struct Settings {
     int browseThumbSize = kThumbSizeDefault;
     int browseLeftW = 0, browseTreeH = 0;
     std::wstring unzipDir;        // 壓縮檔解到哪裡；空字串 = exe 旁的 temp（建不了就退回 %TEMP%\mpainter\unzip）
+    int unzipReserveGB = kUnzipReserveDefaultGB; // 解完之後那個磁碟至少要剩多少 GB；會低於它的壓縮檔不解
     // 置頂檔名：清單裡的檔名（不分大小寫，只比檔名不比路徑）排在最前面，依清單順序。ini 用 | 隔開（檔名不能含 |）。
     std::vector<std::wstring> pinnedNames = {L"cover.jpg", L"cover.png", L"cover.webp"};
     // 密碼列表：開加密壓縮檔時先逐一試過，都不對才問；問到對的就加進來。ini 一行一個 password=，明文。
@@ -110,6 +114,7 @@ inline constexpr IntSetting kIntSettings[] = {
     {L"undoMemoryMB", &Settings::undoMemoryMB, kUndoMemoryMinMB, kUndoMemoryMaxMB},
     {L"prefetchMB", &Settings::prefetchMB, kPrefetchMinMB, kPrefetchMaxMB},
     {L"thumbCacheMB", &Settings::thumbCacheMB, kThumbCacheMinMB, kThumbCacheMaxMB},
+    {L"unzipReserveGB", &Settings::unzipReserveGB, kUnzipReserveMinGB, kUnzipReserveMaxGB},
 };
 // 不在設定面板、程式自己記的數字（瀏覽資料夾的縮圖大小與版面）。ini 的讀寫、合併和上面那張表一樣。
 inline constexpr IntSetting kStateIntSettings[] = {

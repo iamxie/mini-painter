@@ -155,6 +155,62 @@ TEST_CASE("archiveErrorText：代碼翻成說明，Windows 的錯誤用系統的
     e.detail.clear();
     CHECK(archiveErrorText(e) == archiveFailureMessage(ArchiveFailure::Other));
     CHECK(archiveErrorText({}).empty());
+    // plugin 缺檔：有翻譯的一句，英文的細節放括號裡（括號跟著介面語言）。
+    e.reason = ArchiveFailure::PluginMissingFile;
+    e.detail = L"sevenzip, archive open returned 13: 7z.dll was not found next to the program";
+    CHECK(archiveErrorText(e) ==
+          L"A file that the archive plugin needs is missing or cannot be loaded (sevenzip, archive open returned 13: 7z.dll was not found next to the program)");
+    {
+        setActiveLang(parseLangText(L"_code=zh-TW\nA file that the archive plugin needs is missing or cannot be loaded=壓縮檔 plugin 缺檔\n%s (%s)=%s（%s）\n"));
+        CHECK(archiveErrorText(e) == L"壓縮檔 plugin 缺檔（sevenzip, archive open returned 13: 7z.dll was not found next to the program）");
+        setActiveLang({});
+    }
+}
+
+TEST_CASE("archiveIncompleteText：寫出幾張、應該幾張；solid 的多說一句") {
+    CHECK(archiveIncompleteText(29, 60, false) ==
+          L"Unpacking was incomplete: only 29 of 60 images were written. The missing ones are skipped.");
+    const std::wstring solid = archiveIncompleteText(29, 60, true);
+    CHECK(solid.find(L"only 29 of 60 images") != std::wstring::npos);
+    CHECK(solid.find(L"\n\nThis archive packs its files together (a solid archive)") != std::wstring::npos);
+    setActiveLang(parseLangText(L"_code=zh-TW\nUnpacking was incomplete: only %d of %d images were written. The missing ones are skipped.=只寫出 %d 張，應該 %d 張\n"
+                                L"This archive packs its files together (a solid archive), so one damaged spot can also ruin the files after it.=solid 的後面可能解不出來\n"));
+    CHECK(archiveIncompleteText(3, 5, true) == L"只寫出 3 張，應該 5 張\n\nsolid 的後面可能解不出來");
+    CHECK(archiveIncompleteText(3, 5, false) == L"只寫出 3 張，應該 5 張");
+    setActiveLang({});
+}
+
+TEST_CASE("archiveIncompleteText：磁碟滿了寫不進去的，說磁碟滿，不說 solid 那一句") {
+    const std::wstring full = archiveIncompleteText(7, 40, false, true);
+    CHECK(full.find(L"only 7 of 40 images") != std::wstring::npos);
+    CHECK(full.find(L"\n\nThe drive of the temp folder ran out of space while unpacking.") != std::wstring::npos);
+    const std::wstring both = archiveIncompleteText(7, 40, true, true);
+    CHECK(both == full); // solid 的也一樣：少的原因是空間，不是損毀
+    CHECK(both.find(L"solid") == std::wstring::npos);
+}
+
+TEST_CASE("archiveNoSpaceText：剩多少、保留多少、暫存資料夾；知道圖片多大才說那一句") {
+    const unsigned long long gb = 1ull << 30;
+    CHECK(archiveNoSpaceText(L"D:\\App\\temp", 800ull << 20, gb, 3 * gb / 2) ==
+          L"Not enough free disk space to unpack this archive.\nIts images take 1.50 GB.\n"
+          L"The drive of the temp folder has 800.0 MB free, and 1.00 GB of that is kept free (Edit > Settings > Archives).\n"
+          L"Free up some space on that drive first. Temp folder: D:\\App\\temp");
+    const std::wstring unknown = archiveNoSpaceText(L"D:\\App\\temp", 800ull << 20, gb, 0);
+    CHECK(unknown.find(L"Its images take") == std::wstring::npos);
+    CHECK(unknown.find(L"has 800.0 MB free, and 1.00 GB of that is kept free") != std::wstring::npos);
+    setActiveLang(parseLangText(L"_code=zh-TW\nNot enough free disk space to unpack this archive.=空間不夠。\nIts images take %s.=圖片要 %s。\n"
+                                L"The drive of the temp folder has %s free, and %s of that is kept free (Edit > Settings > Archives).=剩 %s，保留 %s。\n"
+                                L"Free up some space on that drive first. Temp folder: %s=先清空間。暫存資料夾：%s\n"));
+    CHECK(archiveNoSpaceText(L"D:\\t", 1024, 2048, 4096) == L"空間不夠。\n圖片要 4.0 KB。\n剩 1.0 KB，保留 2.0 KB。\n先清空間。暫存資料夾：D:\\t");
+    setActiveLang({});
+}
+
+TEST_CASE("lowDiskSpaceText、unzipStateText：數字都帶單位；查不到剩餘空間就不寫那一段") {
+    CHECK(lowDiskSpaceText(40ull << 20, 64ull << 20) ==
+          L"Disk space is running low: the drive of the temp folder has 40.0 MB free, less than the 64.0 MB that should stay free.");
+    CHECK(unzipStateText(L"D:\\App\\temp", 1288490188ull, true, 48ull << 30) ==
+          L"In use: D:\\App\\temp (unpacked files: 1.20 GB, free on the drive: 48.00 GB)");
+    CHECK(unzipStateText(L"\\\\nas\\share\\temp", 0, false, 0) == L"In use: \\\\nas\\share\\temp (unpacked files: 0 bytes)");
 }
 
 TEST_CASE("updateErrorText：路徑與狀態碼填進句子，系統錯誤加系統的說明；下載的錯誤前面加「下載失敗」") {

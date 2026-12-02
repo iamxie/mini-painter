@@ -89,9 +89,9 @@ private:
     LoadResult loadPage(const std::wstring& path); // 解一頁：預先解好的直接拿，沒有就現在解（解好的交給 prefetch_ 留著）
     // 預先解碼：告訴背景目前這屏、翻頁方向的下一屏、上一屏，到一本的盡頭時加上換本預備。翻頁、改檢視設定、畫布大小變了時呼叫。
     void schedulePrefetch();
-    std::wstring prefetchArchiveRoot(); // 換本預開壓縮檔要解到哪（必要時先載 7z.dll、建暫存資料夾）；不能預開回空字串
-    bool ensureArchiveLibrary();      // 載入 exe 旁的 7z.dll（已載入就直接回 true）。背景預開壓縮檔之前也要先由這裡載好
-    std::wstring archiveLibraryProblem() const; // ensureArchiveLibrary 回 false 時給使用者看的原因
+    std::wstring prefetchArchiveRoot(); // 換本預開壓縮檔要解到哪（必要時先建暫存資料夾）；不能預開回空字串
+    std::wstring unzipRootInUse() const; // 實際使用中的暫存根目錄：建了暫存資料夾就是它的上一層，還沒建就是設定算出來的
+    bool ensureArchiveLibrary();      // 載入 exe 旁的 7z.dll（已載入就直接回 true）：只給自動更新解發佈包用
     bool ensureTempDir();             // 建這個執行個體的解壓暫存資料夾（已建就直接回 true）
     bool confirmDiscard(bool leavingImage = false); // leavingImage：換圖時多說一句復原紀錄會清空
     // 換到別張圖之前（翻頁、跳本、拖檔、開啟、兩頁並排換到別頁）：沒存的修改問存檔，存過但還有復原紀錄就提醒會清空。
@@ -348,7 +348,6 @@ private:
     };
     std::vector<CanvasLink> canvasLinks_;
     // 壓縮檔
-    LibraryLoad archiveLoad_;             // 最近一次載入 7z.dll 的結果
     InstanceTempDir tempDir_;             // 本執行個體的暫存資料夾，第一次開壓縮檔（或預開下一本）時建立
     bool tempDirStale_ = false;           // 設定面板改了暫存位置：目前這本看完（closeArchive）就在新位置重建
     int archiveSeq_ = 0;                  // 每開一個壓縮檔用一個子資料夾

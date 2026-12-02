@@ -15,13 +15,16 @@ struct PluginManifest {
     unsigned api = 0;     // plugin 照哪一版介面寫的
     std::wstring name;    // 例如 L"JPEG XL"
     std::wstring version; // plugin 自己的版本，只顯示
-    std::vector<PluginFormatDecl> formats; // 格式的 index 就是這裡的順序
+    std::vector<PluginFormatDecl> formats;  // 圖片格式（format=）；格式的 index 就是這裡的順序
+    std::vector<PluginFormatDecl> archives; // 壓縮檔格式（archive=，介面 v3 起）
 };
 
 // 資訊文字（UTF-8，可以有 BOM）→ PluginManifest。不認得的 key 略過、空行與 # 開頭的行略過。
-// 必要的：api（正整數）、name、version、至少一個 format=<名稱>|<副檔名>[;<副檔名>...]。
+// 必要的：api（正整數）、name、version、至少一行 format=<名稱>|<副檔名>[;<副檔名>...]（圖片格式）
+// 或 archive=<名稱>|<副檔名>[;...]（壓縮檔格式；api 要 3 以上，kManifestArchiveApi）。
 // 副檔名轉成小寫；要以點開頭、點後面至少一個字，不能有空白與 * ? ; | / \ : 這些字。
 // 不合格回 false，problem 是英文說明（不翻譯，給回報問題用）。
+constexpr unsigned kManifestArchiveApi = 3;
 bool parsePluginManifest(const std::string& utf8, PluginManifest& out, std::wstring& problem);
 
 enum class ManifestError {

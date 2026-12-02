@@ -9,19 +9,23 @@
 #include "core/PluginManifest.h"
 #include "core/PluginRun.h"
 
-struct MpPluginFuncs; // src/plugins/sdk/mpainter_plugin.h
+struct MpPluginFuncs;  // src/plugins/sdk/mpainter_plugin.h
+struct MpArchiveFuncs; // 同上
 
 namespace mp {
 
 struct Settings; // core/Settings.h
 
-// 讀圖 plugin：plugins\<id>\<id>.dll，介面見 src/plugins/sdk/mpainter_plugin.h。
+// plugin：plugins\<id>\<id>.dll，介面見 src/plugins/sdk/mpainter_plugin.h。兩類，一個 DLL 可以兩類都是：
+// 讀圖（format=，mpPluginGetFuncs）與壓縮檔（archive=，mpArchiveGetFuncs，介面 v3 起）。
 // 流程：scanPlugins（只讀資訊）→ 呼叫端決定要啟用哪些、排除衝突 → loadPlugins → setActivePlugins。
-// 之後副檔名表（ImageFormat）、開檔（ImageIO）、壓縮檔裡沒副檔名的檔（Archive）都會問生效中的 plugin。
+// 之後副檔名表（ImageFormat、FolderNav）、開檔（ImageIO）、壓縮檔（Archive）都會問生效中的 plugin。
+// 主程式自己沒有壓縮檔格式：每一種都來自 plugin（隨附的 sevenzip 包裝 7z.dll）。
 
 // 這個主程式的 plugin 介面版本（= SDK 的 MP_PLUGIN_API_VERSION），與還接受的最舊版本。
-// 載入時照資訊宣告的版本和 plugin 講話：v1 的 probe 只給檔頭（MP_PLUGIN_PROBE_BYTES），v2 給整個檔。
-constexpr unsigned kPluginApiVersion = 2;
+// 載入時照資訊宣告的版本和 plugin 講話：v1 的 probe 只給檔頭（MP_PLUGIN_PROBE_BYTES），v2 起給整個檔；
+// v3 多了壓縮檔那一類，讀圖的函式和 v2 一樣。
+constexpr unsigned kPluginApiVersion = 3;
 constexpr unsigned kPluginApiOldest = 1;
 bool pluginApiSupported(unsigned api);
 
@@ -40,12 +44,14 @@ struct PluginEntry {
     std::wstring id; // 資料夾名
     std::wstring dllPath;
     ManifestRead manifest;
-    // 宣告的副檔名裡，內建已經在用的（圖片格式與壓縮檔；交給系統 codec 的 HEIF 不算）：不交給這個 plugin，設定頁註明。
+    // 宣告的副檔名（圖片與壓縮檔兩類都算）裡，內建的圖片格式已經在用的（交給系統 codec 的 HEIF 不算）：
+    // 不交給這個 plugin，設定頁註明。
     std::vector<std::wstring> builtInOverlap;
 };
 // 掃 pluginsDir 底下的子資料夾 <id>，有 <id>.dll 的才算。照 id 排序（不分大小寫）。資料夾不在回空的。
 std::vector<PluginEntry> scanPlugins(const std::wstring& pluginsDir);
-// 這個 plugin 會接手的副檔名：資訊合格時，宣告的扣掉內建的；不合格是空的。
+// 這個 plugin 會接手的副檔名（圖片格式的在前、壓縮檔的在後）：資訊合格時，宣告的扣掉內建的；不合格是空的。
+// 兩類共用同一個副檔名空間：一個副檔名只能有一個 plugin 認，不管它當成圖片還是壓縮檔。
 std::vector<std::wstring> pluginEffectiveExtensions(const PluginEntry& e);
 
 // 一個 plugin 載入的結果（設定頁顯示用）。
@@ -54,8 +60,8 @@ enum class PluginLoadError {
     BadManifest,  // 資訊讀不到或不合格（PluginEntry::manifest 有原因）
     ApiMismatch,  // 資訊宣告的介面版本這個主程式不支援
     LoadFailed,   // LoadLibrary 失敗（systemError）
-    NoEntry,      // 沒有匯出 mpPluginGetFuncs
-    Incompatible, // mpPluginGetFuncs 回 NULL、版本不對、或少了函式
+    NoEntry,      // 宣告了圖片格式卻沒有匯出 mpPluginGetFuncs，或宣告了壓縮檔格式卻沒有匯出 mpArchiveGetFuncs
+    Incompatible, // 入口函式回 NULL、版本不對、或少了函式
 };
 struct PluginLoadResult {
     std::wstring id;
@@ -84,9 +90,11 @@ public:
     struct Plugin {
         std::wstring id;
         PluginManifest manifest;
-        std::vector<std::wstring> extensions; // 實際接手的副檔名
-        void* module = nullptr;               // HMODULE
-        const MpPluginFuncs* funcs = nullptr;
+        std::vector<std::wstring> extensions;        // 實際接手的圖片副檔名
+        std::vector<std::wstring> archiveExtensions; // 實際接手的壓縮檔副檔名
+        void* module = nullptr;                      // HMODULE
+        const MpPluginFuncs* funcs = nullptr;         // 讀圖的函式；沒有宣告圖片格式的是 nullptr
+        const MpArchiveFuncs* archiveFuncs = nullptr; // 壓縮檔的函式；沒有宣告壓縮檔格式的是 nullptr
     };
 
     PluginSet() = default;
@@ -95,8 +103,10 @@ public:
     PluginSet& operator=(const PluginSet&) = delete;
 
     const std::vector<Plugin>& plugins() const { return plugins_; }
-    // 哪個 plugin 接手這個副檔名（含點，不分大小寫）；沒有回 nullptr。
+    // 哪個 plugin 接手這個圖片副檔名（含點，不分大小寫）；沒有回 nullptr。
     const Plugin* pluginForExtension(const std::wstring& ext) const;
+    // 哪個 plugin 接手這個壓縮檔副檔名；沒有回 nullptr。
+    const Plugin* archivePluginForExtension(const std::wstring& ext) const;
 
 private:
     friend std::shared_ptr<PluginSet> loadPlugins(const std::vector<PluginEntry>&, const std::vector<std::wstring>&,
@@ -105,7 +115,7 @@ private:
 };
 
 // 照 entries 的順序載入 enabledIds 裡的 plugin，每個試過的都回報在 results。衝突要先由呼叫端排除；
-// 萬一還有，副檔名給先載入的那個。DllMain 與 mpPluginGetFuncs 在 PluginCallScope 裡執行（當掉認得出來）。
+// 萬一還有，副檔名給先載入的那個。DllMain 與兩個入口函式在 PluginCallScope 裡執行（當掉認得出來）。
 std::shared_ptr<PluginSet> loadPlugins(const std::vector<PluginEntry>& entries, const std::vector<std::wstring>& enabledIds,
                                        std::vector<PluginLoadResult>& results);
 
@@ -176,5 +186,24 @@ struct PluginDecoded {
 // 解碼（plugin 的 decode）。不丟例外：配置不到記憶體回 OutOfMemory，plugin 回報失敗是 PluginFailed
 // （detail 是英文，含 plugin id、回傳值與它的說明，不翻譯）。
 PluginDecoded pluginDecode(const PluginMatch& m, const std::wstring& path);
+
+// ---- 壓縮檔 plugin（給 FolderNav / Shelf / Archive 用，都看生效中的那一組）----
+
+// 有生效中的 plugin 認這個壓縮檔副檔名（含點，不分大小寫）。
+bool pluginHandlesArchiveExtension(const std::wstring& ext);
+// 全部接手的壓縮檔副檔名，照 plugin、宣告的順序。
+std::vector<std::wstring> pluginArchiveExtensions();
+
+// 哪個 plugin 開這個壓縮檔。拿著 set，呼叫期間 plugin 不會被卸載。
+struct ArchivePluginMatch {
+    std::shared_ptr<const PluginSet> set;
+    const PluginSet::Plugin* plugin = nullptr;
+    explicit operator bool() const { return plugin != nullptr; }
+};
+// 只看檔頭：讀檔案開頭 MP_ARCHIVE_PROBE_BYTES，照順序問每個壓縮檔 plugin 的 probe，第一個認的接手。
+// 讀不到、空檔、沒有壓縮檔 plugin 都回空的。
+ArchivePluginMatch probeArchivePlugins(const std::wstring& path);
+// 開檔時用：副檔名有 plugin 認就是它（內容和副檔名不符由那個 plugin 自己處理）；沒人認才看檔頭。
+ArchivePluginMatch matchArchivePlugin(const std::wstring& path);
 
 } // namespace mp

@@ -21,6 +21,18 @@ std::wstring fmt2(const wchar_t* key, const std::wstring& a, const std::wstring&
 std::wstring ioErrorText(const IoError& e);
 // 壓縮檔解不開的原因：認得的種類是翻譯好的說明，Windows 的錯誤是系統的說明，其他的是 7-Zip 給的原文。
 std::wstring archiveErrorText(const ArchiveError& e);
+// 壓縮檔只解出一部分時先給使用者看的訊息：寫出幾張、應該幾張。solid 的壓縮檔（檔案接在一起壓）多說一句：
+// 損毀的地方之後的解不出來，不是程式漏解。
+// diskFull：少的那些是因為磁碟滿了寫不進去（core 的 isDiskFull）。這時說磁碟滿，不說 solid 那一句（不是損毀）。
+std::wstring archiveIncompleteText(int written, int expected, bool solid, bool diskFull = false);
+// 空間不夠、沒有解開（ArchiveStatus::NoSpace）：磁碟剩多少、要保留多少、暫存資料夾在哪。一句一行。
+// needBytes 是圖片解開後的總大小，0 = 不知道（那一句不說）。
+std::wstring archiveNoSpaceText(const std::wstring& tempRoot, unsigned long long freeBytes, unsigned long long reserveBytes,
+                                unsigned long long needBytes);
+// 解完之後才發現剩餘空間低於保留值（檢查之後空間被別的程式用掉了）時的提示。
+std::wstring lowDiskSpaceText(unsigned long long freeBytes, unsigned long long reserveBytes);
+// 設定面板「壓縮檔」頁「使用中」那一行：暫存資料夾、解出來的檔佔多少、那個磁碟還剩多少（hasFree 是 false = 查不到，不說）。
+std::wstring unzipStateText(const std::wstring& root, unsigned long long unpackedBytes, bool hasFree, unsigned long long freeBytes);
 // 新版本檢查與自動更新的錯誤：說明句（路徑、HTTP 狀態碼已經填進去），帶系統錯誤碼的加系統的說明。
 std::wstring updateErrorText(const UpdateError& e);
 // 下載發佈包失敗時給使用者看的句子：連線與寫檔的錯誤前面加「下載失敗：」，其他的（檔案損毀、解不開）本身就是完整的句子。
